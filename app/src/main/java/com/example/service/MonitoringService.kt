@@ -21,6 +21,7 @@ import com.example.data.model.CareDevice
 import com.example.data.model.CareLogEntry
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.DeviceRepository
+import com.example.detection.FallAlertCoordinator
 import com.example.notifications.NotificationChannels
 import com.example.reminders.MedicineAlarmScheduler
 import com.example.util.SensorMonitorManager
@@ -46,6 +47,7 @@ class MonitoringService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
 
     @Volatile private var latestDevice: CareDevice? = null
+    private var cryDetector: com.example.detection.CryDetector? = null
     private var started = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -88,6 +90,18 @@ class MonitoringService : Service() {
         sensors.shareLocation = UserPreferencesRepository(applicationContext).isLocationSharingEnabled()
         sensors.startMonitoring()
 
+        // Child mode: on-device cry detection (the model is downloaded once).
+        scope.launch(Dispatchers.IO) {
+            val mode = UserPreferencesRepository(applicationContext).currentMode.value
+            if (mode == com.example.data.model.CareMode.CHILD) {
+                val detector = com.example.detection.CryDetector(applicationContext)
+                if (detector.prepare()) {
+                    cryDetector = detector
+                    sensors.cryDetector = detector
+                }
+            }
+        }
+
         // Device settings (sound threshold, pause) and caregiver changes.
         scope.launch {
             deviceRepo.observeTargetDevice(deviceId).collectLatest { dev ->
@@ -105,10 +119,37 @@ class MonitoringService : Service() {
             }
         }
 
+        // Suspected falls: ask "are you OK?" before alerting caregivers.
+        scope.launch {
+            sensors.fallCandidates.collect {
+                showFallCheck()
+                com.example.reminders.SpokenReminder.speak(applicationContext, "هل أنت بخير؟ اضغط على أنا بخير إذا لم تكن بحاجة لمساعدة")
+                FallAlertCoordinator.onSuspectedFall(scope) {
+                    cancelFallCheck()
+                    scope.launch {
+                        deviceRepo.updateTargetFields(deviceId, mapOf("isFallDetected" to true, "movementStatus" to "سقوط مفاجئ!"))
+                    }
+                }
+            }
+        }
+        scope.launch {
+            FallAlertCoordinator.state.collect { st ->
+                if (st is FallAlertCoordinator.State.Idle) {
+                    cancelFallCheck()
+                    if (latestDevice?.isFallDetected == true) {
+                        deviceRepo.updateTargetFields(deviceId, mapOf("isFallDetected" to false))
+                    }
+                }
+            }
+        }
+
         // Throttled telemetry upload.
         scope.launch {
             var wasFall = false
-            sensors.telemetry.collectLatest { tel ->
+            sensors.telemetry.collectLatest { raw ->
+                val tel = if (FallAlertCoordinator.isConfirmed) {
+                    raw.copy(isFallDetected = true, movementStatus = "سقوط مفاجئ!")
+                } else raw
                 val now = System.currentTimeMillis()
                 val threshold = latestDevice?.soundThresholdDb ?: 65
 
@@ -121,7 +162,8 @@ class MonitoringService : Service() {
                         batteryPct = tel.batteryPct,
                         isCharging = tel.isCharging,
                         latitude = tel.latitude,
-                        longitude = tel.longitude
+                        longitude = tel.longitude,
+                        isCrying = tel.isCrying
                     )
                 }
 
@@ -141,9 +183,15 @@ class MonitoringService : Service() {
 
                 val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
                 val quiet = latestDevice?.isQuietHour(hour) == true
-                if (!tel.isFallDetected && !quiet && policy.shouldLogSound(tel, threshold, now)) {
+                val loudOrCrying = if (tel.isCrying) tel.copy(currentDb = maxOf(tel.currentDb, threshold + 1)) else tel
+                if (!tel.isFallDetected && !quiet && policy.shouldLogSound(loudOrCrying, threshold, now)) {
                     deviceRepo.publishLogEntry(
-                        CareLogEntry(
+                        if (tel.isCrying) CareLogEntry(
+                            deviceId = deviceId,
+                            eventType = "CRY",
+                            title = "رُصد بكاء طفل",
+                            details = "تعرّف عليه المصنّف على الجهاز (ثقة ${(tel.cryScore * 100).toInt()}%)"
+                        ) else CareLogEntry(
                             deviceId = deviceId,
                             eventType = "SOUND",
                             title = "ارتفاع ملحوظ في مستوى الصوت",
@@ -164,6 +212,35 @@ class MonitoringService : Service() {
                 }
             }
         }
+    }
+
+    private fun showFallCheck() {
+        val okPi = PendingIntent.getBroadcast(
+            this, 11, Intent(this, FallOkReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val openPi = PendingIntent.getActivity(
+            this, 12, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = NotificationCompat.Builder(this, NotificationChannels.ALERTS)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("هل أنت بخير؟")
+            .setContentText("رُصدت حركة تشبه السقوط. سيُنبَّه الرعاة خلال 30 ثانية إن لم ترد.")
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setFullScreenIntent(openPi, true)
+            .setContentIntent(openPi)
+            .addAction(0, "أنا بخير", okPi)
+            .setTimeoutAfter(35_000L)
+            .build()
+        try {
+            androidx.core.app.NotificationManagerCompat.from(this).notify(FALL_CHECK_ID, n)
+        } catch (_: SecurityException) {}
+    }
+
+    private fun cancelFallCheck() {
+        androidx.core.app.NotificationManagerCompat.from(this).cancel(FALL_CHECK_ID)
     }
 
     private var outsideReported: Boolean? = null
@@ -273,6 +350,7 @@ class MonitoringService : Service() {
 
     override fun onDestroy() {
         sensors.stopMonitoring()
+        cryDetector?.close()
         try { wakeLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
         (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(NOTIFICATION_ID)
         scope.cancel()
@@ -282,6 +360,7 @@ class MonitoringService : Service() {
     companion object {
         private const val TAG = "MonitoringService"
         const val NOTIFICATION_ID = 4101
+        const val FALL_CHECK_ID = 4103
         const val ACTION_STOP = "com.example.action.STOP_MONITORING"
 
         fun start(context: Context) {

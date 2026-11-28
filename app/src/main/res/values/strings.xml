@@ -80,4 +80,6 @@
     <string name="confirm_delete">Delete All</string>
     <string name="confirm_pair">Link Device</string>
     <string name="cancel">Cancel</string>
+    <string name="sos_widget_label">SOS</string>
+    <string name="sos_widget_description">Sends an urgent call to caregivers</string>
 </resources>

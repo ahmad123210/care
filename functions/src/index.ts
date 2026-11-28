@@ -41,7 +41,18 @@ type Device = {
   missedMedicineAlert?: string | null;
   missedMedicineAt?: number;
   isOutsideGeofence?: boolean;
+  isCrying?: boolean;
+  lastCryNotifiedAt?: number;
+  quietHoursStart?: number;
+  quietHoursEnd?: number;
 };
+
+function inQuietHours(d: Device, hour: number): boolean {
+  const s = d.quietHoursStart ?? -1;
+  const e = d.quietHoursEnd ?? -1;
+  if (s < 0 || e < 0 || s === e) return false;
+  return s < e ? hour >= s && hour < e : hour >= s || hour < e;
+}
 
 function displayName(d: Device): string {
   return d.patientDisplayName || d.name || "جهاز الرعاية";
@@ -120,6 +131,16 @@ export const onDeviceUpdated = onDocumentUpdated("devices/{deviceId}", async (ev
   const lowBefore = (before.batteryLevel ?? 100) < LOW_BATTERY_PCT && !before.isCharging;
   if (lowNow && !lowBefore) {
     await notify(id, after, "🔋 بطارية منخفضة", `بطارية جهاز ${name} ${after.batteryLevel}%`, false);
+  }
+
+  // Crying: at most one push every 5 minutes, and none during quiet hours.
+  // (Hours use the server's time zone; set TZ on the function for local time.)
+  if (after.isCrying && !before.isCrying) {
+    const now = Date.now();
+    if (now - (after.lastCryNotifiedAt ?? 0) > 5 * 60 * 1000 && !inQuietHours(after, new Date().getHours())) {
+      await event.data?.after.ref.update({ lastCryNotifiedAt: now });
+      await notify(id, after, "👶 بكاء", `رُصد بكاء لدى ${name}`, false);
+    }
   }
 
   if (after.isOutsideGeofence && !before.isOutsideGeofence) {

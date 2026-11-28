@@ -87,6 +87,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -175,6 +177,12 @@ fun MonitorDashboardScreen(
     onDismissAlert: () -> Unit = {},
     onSignOut: () -> Unit = {},
     onResetRole: () -> Unit,
+    dailySummary: String? = null,
+    isSummaryLoading: Boolean = false,
+    onGenerateSummary: () -> Unit = {},
+    onDismissSummary: () -> Unit = {},
+    onExportReport: () -> Unit = {},
+    onRequestSnapshot: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showMenu by remember { mutableStateOf(false) }
@@ -469,7 +477,16 @@ fun MonitorDashboardScreen(
                 )
                 2 -> MedicinesTabContent(medicines = medicines, onOpenAddMedicine = { onOpenAddMedicine(true) })
                 3 -> CareTeamTabContent(members = careTeam, onOpenAddMember = { onOpenAddMember(true) }, onRemoveMember = onRemoveMember)
-                4 -> LogsTabContent(logs = logs)
+                4 -> Column(Modifier.fillMaxSize()) {
+                    CareToolsRow(
+                        latestSnapshotUrl = devices.firstOrNull { it.deviceId == selectedDeviceId }?.latestSnapshotUrl,
+                        isSummaryLoading = isSummaryLoading,
+                        onGenerateSummary = onGenerateSummary,
+                        onExportReport = onExportReport,
+                        onRequestSnapshot = onRequestSnapshot
+                    )
+                    Box(Modifier.weight(1f)) { LogsTabContent(logs = logs) }
+                }
             }
         }
     }
@@ -837,6 +854,39 @@ private fun CareTeamTabContent(members: List<CaregiverMember>, onOpenAddMember: 
 
 // --- Tab 4: Logs ---
 
+/** AI daily summary, PDF report for the doctor, and on-demand photo (with the patient's approval). */
+@Composable
+private fun CareToolsRow(
+    latestSnapshotUrl: String?,
+    isSummaryLoading: Boolean,
+    onGenerateSummary: () -> Unit,
+    onExportReport: () -> Unit,
+    onRequestSnapshot: () -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onGenerateSummary, enabled = !isSummaryLoading, modifier = Modifier.weight(1f)) {
+                Text(if (isSummaryLoading) "جارٍ التلخيص…" else "✨ ملخص اليوم", fontSize = 12.sp)
+            }
+            OutlinedButton(onClick = onExportReport, modifier = Modifier.weight(1f)) {
+                Text("📄 تقرير PDF", fontSize = 12.sp)
+            }
+            OutlinedButton(onClick = onRequestSnapshot, modifier = Modifier.weight(1f)) {
+                Text("📷 طلب صورة", fontSize = 12.sp)
+            }
+        }
+        if (!latestSnapshotUrl.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            coil.compose.AsyncImage(
+                model = latestSnapshotUrl,
+                contentDescription = "آخر صورة",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(12.dp))
+            )
+        }
+    }
+}
+
 @Composable
 private fun LogsTabContent(logs: List<CareLogEntry>) {
     if (logs.isEmpty()) {
@@ -853,6 +903,11 @@ private fun LogsTabContent(logs: List<CareLogEntry>) {
                     "REQUEST" -> "✋"
                     "MEDICINE" -> "💊"
                     "VOICE" -> "🎙️"
+                    "CRY" -> "👶"
+                    "GEOFENCE" -> "📍"
+                    "BATTERY" -> "🔋"
+                    "MEDICINE_MISSED" -> "⏰"
+                    "PAIRING" -> "🔗"
                     else -> "📝"
                 }
                 Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, Color(0xFFE2E8F0)), modifier = Modifier.fillMaxWidth()) {

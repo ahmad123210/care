@@ -30,6 +30,7 @@ class TelemetryUploadPolicy(
             !t.isFallDetected && prev.isFallDetected -> true
             loud && now - lastLoudUploadAt >= loudRepeatMs -> true
             !loud && prev.currentDb > soundThresholdDb -> true
+            t.isCrying != prev.isCrying -> true
             t.movementStatus != prev.movementStatus -> true
             t.isCharging != prev.isCharging -> true
             abs(t.batteryPct - prev.batteryPct) >= 1 -> true

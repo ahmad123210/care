@@ -36,7 +36,10 @@ data class TelemetryData(
     val isCharging: Boolean = false,
     val isFallDetected: Boolean = false,
     val latitude: Double = 0.0,
-    val longitude: Double = 0.0
+    val longitude: Double = 0.0,
+    /** On-device cry classifier result (child mode). */
+    val isCrying: Boolean = false,
+    val cryScore: Float = 0f
 )
 
 /**
@@ -57,9 +60,21 @@ class SensorMonitorManager(private val context: Context) : SensorEventListener {
     private var monitorJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.Default)
 
-    private var currentDbLevel = 25
+    @Volatile private var currentDbLevel = 25
     private var lastAccMagnitude = 9.8f
     private var fallDetectedCountdown = 0
+    private var audioJob: Job? = null
+
+    /** Set by the monitoring service in child mode; null disables cry detection. */
+    @Volatile var cryDetector: com.example.detection.CryDetector? = null
+    @Volatile private var cryScore = 0f
+    @Volatile private var cryHits = 0
+    private val CryDetectorThreshold = com.example.detection.CryDetector.CRY_THRESHOLD
+    private val fallDetector = com.example.detection.FallDetector()
+
+    /** Emits when a complete fall pattern (free fall, impact, stillness) is recognised. */
+    private val _fallCandidates = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 4)
+    val fallCandidates: kotlinx.coroutines.flow.SharedFlow<Long> = _fallCandidates
 
     fun startMonitoring() {
         stopMonitoring()
@@ -69,42 +84,57 @@ class SensorMonitorManager(private val context: Context) : SensorEventListener {
             sensorManager?.registerListener(
                 this,
                 accelerometer,
-                SensorManager.SENSOR_DELAY_UI
+                // ~50 Hz is needed to see the short free-fall phase of a fall.
+                SensorManager.SENSOR_DELAY_GAME
             )
         }
 
-        // 2. Start Real Audio Decibel sampling
-        monitorJob = scope.launch {
-            initAudioRecordSafely()
-            val audioBuffer = ShortArray(1024)
-
+        // 2. Continuous microphone reading: decibel level and on-device cry detection.
+        //    Raw audio is never stored or sent.
+        audioJob = scope.launch(Dispatchers.IO) {
+            val audioBuffer = ShortArray(2048)
+            var windowPeakDb = 20
+            var windowStart = System.currentTimeMillis()
             while (isActive) {
-                if (isRecordingAudio && audioRecord != null) {
-                    try {
-                        val readSize = audioRecord?.read(audioBuffer, 0, audioBuffer.size) ?: 0
-                        if (readSize > 0) {
-                            var sum = 0.0
-                            for (i in 0 until readSize) {
-                                val s = audioBuffer[i].toDouble()
-                                sum += s * s
-                            }
-                            val rms = sqrt(sum / readSize)
-                            // Calibrated Sound Pressure Level (SPL) formula from PCM16 RMS
-                            val db = if (rms > 1.0) {
-                                (20 * log10(rms) + 12).toInt()
-                            } else {
-                                20
-                            }
-                            currentDbLevel = db.coerceIn(20, 100)
-                        }
-                    } catch (e: Exception) {
-                        Log.w("CareMonitorSensor", "Audio sampling note: ${e.message}")
-                    }
-                } else {
-                    // Try to re-init audio record if permission was granted later
+                if (!isRecordingAudio || audioRecord == null) {
                     initAudioRecordSafely()
+                    if (!isRecordingAudio) { delay(2_000L); continue }
                 }
+                try {
+                    val readSize = audioRecord?.read(audioBuffer, 0, audioBuffer.size) ?: 0
+                    if (readSize > 0) {
+                        var sum = 0.0
+                        for (i in 0 until readSize) {
+                            val v = audioBuffer[i].toDouble()
+                            sum += v * v
+                        }
+                        val rms = sqrt(sum / readSize)
+                        // Calibrated Sound Pressure Level (SPL) formula from PCM16 RMS
+                        val db = (if (rms > 1.0) (20 * log10(rms) + 12).toInt() else 20).coerceIn(20, 100)
+                        windowPeakDb = maxOf(windowPeakDb, db)
+                        val now = System.currentTimeMillis()
+                        if (now - windowStart >= 500L) {
+                            currentDbLevel = windowPeakDb
+                            windowPeakDb = 20
+                            windowStart = now
+                        }
+                        cryDetector?.feed(audioBuffer, readSize)?.let { score ->
+                            cryScore = score
+                            cryHits = if (score >= CryDetectorThreshold) minOf(cryHits + 1, 5) else maxOf(cryHits - 1, 0)
+                        }
+                    } else {
+                        delay(50L)
+                    }
+                } catch (e: Exception) {
+                    Log.w("CareMonitorSensor", "Audio sampling note: ${e.message}")
+                    delay(500L)
+                }
+            }
+        }
 
+        // 3. Telemetry snapshot every 500 ms.
+        monitorJob = scope.launch {
+            while (isActive) {
                 // Check battery
                 val (batteryPct, isCharging) = getBatteryInfo()
 
@@ -114,7 +144,7 @@ class SensorMonitorManager(private val context: Context) : SensorEventListener {
                     fallDetectedCountdown--
                 }
                 val movementText = when {
-                    isFall -> "سقوط مفاجئ!"
+                    isFall -> "حركة مفاجئة"
                     lastAccMagnitude > 14f -> "حركة نشطة"
                     lastAccMagnitude > 10.8f -> "حركة خفيفة"
                     else -> "هادئ"
@@ -127,9 +157,12 @@ class SensorMonitorManager(private val context: Context) : SensorEventListener {
                     movementStatus = movementText,
                     batteryPct = batteryPct,
                     isCharging = isCharging,
-                    isFallDetected = isFall,
+                    isFallDetected = false,
                     latitude = lat,
-                    longitude = lng
+                    longitude = lng,
+                    // Two consecutive crying seconds avoid one-off false positives.
+                    isCrying = cryHits >= 2,
+                    cryScore = cryScore
                 )
 
                 delay(500L)
@@ -239,6 +272,8 @@ class SensorMonitorManager(private val context: Context) : SensorEventListener {
     fun stopMonitoring() {
         monitorJob?.cancel()
         monitorJob = null
+        audioJob?.cancel()
+        audioJob = null
         stopLocationUpdates()
 
         try {
@@ -262,10 +297,12 @@ class SensorMonitorManager(private val context: Context) : SensorEventListener {
             val z = event.values[2]
             val magnitude = sqrt((x * x + y * y + z * z).toDouble()).toFloat()
 
-            // Detect fall pattern: sudden drop towards 0 (free fall) followed by high impact spike (> 22 m/s^2)
-            if (magnitude > 22.0f && abs(magnitude - lastAccMagnitude) > 10.0f) {
-                fallDetectedCountdown = 8 // Alert lasts for 8 sampling cycles (~4 seconds)
-                Log.w("CareMonitorSensor", "Fall event detected: magnitude = $magnitude")
+            if (fallDetector.feed(magnitude, System.currentTimeMillis())) {
+                // Shown as "sudden movement" while the person is asked whether they are OK;
+                // the confirmed fall flag is set by FallAlertCoordinator.
+                fallDetectedCountdown = 8
+                _fallCandidates.tryEmit(System.currentTimeMillis())
+                Log.w("CareMonitorSensor", "Fall pattern detected")
             }
             lastAccMagnitude = magnitude
         }

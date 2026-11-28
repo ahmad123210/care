@@ -74,4 +74,6 @@
     <string name="btn_delete_all_data">حذف جميع بياناتي نهائياً</string>
     <string name="confirm_delete_prompt">هل أنت متأكد من رغبتك في حذف كافة البيانات نهائياً؟ هذا الإجراء لا يمكن التراجع عنه.</string>
     <string name="data_deleted_success">تم مسح جميع البيانات والأجهزة المقترنة بنجاح.</string>
+    <string name="sos_widget_label">نداء عاجل</string>
+    <string name="sos_widget_description">يرسل نداء عاجلاً إلى الرعاة</string>
 </resources>

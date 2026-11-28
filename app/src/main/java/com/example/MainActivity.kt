@@ -204,6 +204,58 @@ fun CareAppRoot(careViewModel: CareViewModel) {
                         )
                     }
 
+                    // Photo requested by a caregiver: nothing is captured without approval here.
+                    if (uiState.pendingSnapshotRequest > 0L) {
+                        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                        val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                            if (granted) careViewModel.approveSnapshot(lifecycleOwner) else careViewModel.declineSnapshot()
+                        }
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = {},
+                            title = { androidx.compose.material3.Text("طلب صورة") },
+                            text = {
+                                androidx.compose.material3.Text(
+                                    "${uiState.targetDevice?.snapshotRequestedBy?.ifBlank { null } ?: "أحد الرعاة"} يطلب صورة واحدة الآن من كاميرا هذا الهاتف. هل توافق؟"
+                                )
+                            },
+                            confirmButton = {
+                                androidx.compose.material3.Button(onClick = {
+                                    cameraLauncher.launch(Manifest.permission.CAMERA)
+                                }) { androidx.compose.material3.Text("التقاط صورة") }
+                            },
+                            dismissButton = {
+                                androidx.compose.material3.TextButton(onClick = careViewModel::declineSnapshot) {
+                                    androidx.compose.material3.Text("رفض")
+                                }
+                            }
+                        )
+                    }
+
+                    // Suspected fall: give the person a chance to say they are OK.
+                    val fallState by com.example.detection.FallAlertCoordinator.state.collectAsStateWithLifecycle()
+                    (fallState as? com.example.detection.FallAlertCoordinator.State.Pending)?.let { pending ->
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = {},
+                            title = { androidx.compose.material3.Text("هل أنت بخير؟") },
+                            text = {
+                                androidx.compose.material3.Text(
+                                    "رُصدت حركة تشبه السقوط. سيُنبَّه الرعاة خلال ${pending.secondsLeft} ثانية."
+                                )
+                            },
+                            confirmButton = {
+                                androidx.compose.material3.Button(onClick = { com.example.detection.FallAlertCoordinator.cancel() }) {
+                                    androidx.compose.material3.Text("أنا بخير")
+                                }
+                            },
+                            dismissButton = {
+                                androidx.compose.material3.TextButton(onClick = {
+                                    com.example.detection.FallAlertCoordinator.cancel()
+                                    careViewModel.sendQuickRequest(com.example.data.model.QuickRequestType.SOS)
+                                }) { androidx.compose.material3.Text("أحتاج مساعدة") }
+                            }
+                        )
+                    }
+
                     // Caregivers only get access after the person on this phone approves.
                     uiState.pendingPairRequests.firstOrNull()?.let { req ->
                         PairRequestDialog(
@@ -240,6 +292,7 @@ fun CareAppRoot(careViewModel: CareViewModel) {
                             onBackToRoles = careViewModel::resetRole
                         )
                     } else {
+                        val context = androidx.compose.ui.platform.LocalContext.current
                         MonitorDashboardScreen(
                             currentLanguage = uiState.language,
                             devices = uiState.monitoredDevices,
@@ -299,8 +352,17 @@ fun CareAppRoot(careViewModel: CareViewModel) {
                             onConfirmDeleteAllData = careViewModel::confirmDeleteAllData,
                             onDismissAlert = careViewModel::dismissAlert,
                             onSignOut = careViewModel::signOut,
-                            onResetRole = careViewModel::resetRole
+                            onResetRole = careViewModel::resetRole,
+                            dailySummary = uiState.dailySummary,
+                            isSummaryLoading = uiState.isSummaryLoading,
+                            onGenerateSummary = careViewModel::generateDailySummary,
+                            onDismissSummary = careViewModel::dismissDailySummary,
+                            onExportReport = { careViewModel.exportReport(context) },
+                            onRequestSnapshot = careViewModel::requestSnapshot
                         )
+                        uiState.dailySummary?.let { summary ->
+                            InfoMessageDialog(message = summary, onDismiss = careViewModel::dismissDailySummary)
+                        }
                     }
                 }
             }

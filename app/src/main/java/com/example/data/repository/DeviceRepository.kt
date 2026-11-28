@@ -551,7 +551,8 @@ class DeviceRepository {
         batteryPct: Int,
         isCharging: Boolean,
         latitude: Double = 0.0,
-        longitude: Double = 0.0
+        longitude: Double = 0.0,
+        isCrying: Boolean = false
     ) {
         cacheDevice(deviceId) { current ->
             current.copy(
@@ -560,6 +561,7 @@ class DeviceRepository {
                 isFallDetected = isFallDetected,
                 batteryLevel = batteryPct,
                 isCharging = isCharging,
+                isCrying = isCrying,
                 latitude = if (latitude != 0.0) latitude else current.latitude,
                 longitude = if (longitude != 0.0) longitude else current.longitude,
                 lastHeartbeat = System.currentTimeMillis()
@@ -574,6 +576,7 @@ class DeviceRepository {
                     "isFallDetected" to isFallDetected,
                     "batteryLevel" to batteryPct,
                     "isCharging" to isCharging,
+                    "isCrying" to isCrying,
                     "isOnline" to true,
                     "lastHeartbeat" to System.currentTimeMillis()
                 )
@@ -595,6 +598,19 @@ class DeviceRepository {
             Result.success(Unit)
         } catch (e: Exception) {
             Log.w(TAG, "updateTargetFields failed: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    /** Target uploads an approved photo and publishes its URL. */
+    suspend fun uploadSnapshot(deviceId: String, base64Jpeg: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val url = uploadMedia(deviceId, "snapshot_${System.currentTimeMillis()}.jpg", base64Jpeg, "image/jpeg")
+            ?: return@withContext Result.failure(Exception("تعذر رفع الصورة"))
+        try {
+            deviceDoc(deviceId)?.update("latestSnapshotUrl", url)?.await()
+            publishLogEntry(CareLogEntry(deviceId = deviceId, eventType = "SNAPSHOT", title = "صورة بطلب الراعي", details = "وافق صاحب الهاتف على التقاطها"))
+            Result.success(Unit)
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
