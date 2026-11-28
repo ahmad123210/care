@@ -69,6 +69,9 @@ service cloud.firestore {
               'activeReminderCard', 'activeRequest', 'latestCompletionAlert',
               'liveIntercomAudio', 'liveIntercomSender', 'liveIntercomTimestamp',
               'liveIntercomUrl']))
+        // Photo requests, for members allowed to take snapshots.
+        || (memberCan(deviceId, 'canTakeSnapshot', true)
+            && onlyChanges(['snapshotRequestAt', 'snapshotRequestedBy']))
         // Settings, for the owner or members allowed to change settings.
         || (memberCan(deviceId, 'canChangeSettings', false) && onlyChanges([
               'name', 'patientDisplayName', 'mode', 'soundThresholdDb',

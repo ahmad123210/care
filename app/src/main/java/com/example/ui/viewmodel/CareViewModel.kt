@@ -97,7 +97,15 @@ data class CareUiState(
 
     // Dialogs for patient customization and reminders
     val showEditNameDialog: Boolean = false,
-    val showSendReminderDialog: Boolean = false
+    val showSendReminderDialog: Boolean = false,
+
+    // AI daily summary
+    val dailySummary: String? = null,
+    val isSummaryLoading: Boolean = false,
+
+    // Target: pending photo request from a caregiver
+    val pendingSnapshotRequest: Long = 0L,
+    val isCapturingSnapshot: Boolean = false
 )
 
 /**
@@ -151,6 +159,9 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
     private var observeLogsJob: Job? = null
     private var voiceTimerJob: Job? = null
     private var observePairRequestsJob: Job? = null
+    private var rawMonitoredDevices: List<CareDevice> = emptyList()
+    private var stalenessTickerJob: Job? = null
+    private var handledSnapshotRequest = 0L
     private var observeTeamJob: Job? = null
     private var lastPlayedIntercomTimestamp = System.currentTimeMillis()
 
@@ -538,6 +549,14 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                             targetDevice = updated,
                             isTargetPaired = isPaired
                         )
+
+                        // Photo request from a caregiver (recent and not yet answered)
+                        if (updated.snapshotRequestAt > handledSnapshotRequest &&
+                            System.currentTimeMillis() - updated.snapshotRequestAt < 5 * 60 * 1000L &&
+                            _uiState.value.pendingSnapshotRequest != updated.snapshotRequestAt
+                        ) {
+                            _uiState.value = _uiState.value.copy(pendingSnapshotRequest = updated.snapshotRequestAt)
+                        }
 
                         // Check for incoming Live Intercom audio from Caregiver
                         val sender = updated.liveIntercomSender
@@ -1010,8 +1029,6 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Monitor Actions ---
 
-    private var rawMonitoredDevices: List<CareDevice> = emptyList()
-    private var stalenessTickerJob: Job? = null
 
     /**
      * Applies derived state to the devices: offline when no heartbeat for 2 minutes,
@@ -1030,6 +1047,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val outside = list.firstOrNull { it.isOutsideGeofence }
         val loud = list.firstOrNull { it.isOnline && it.currentDb > it.soundThresholdDb && !it.isQuietHour(hour) }
+        val crying = list.firstOrNull { it.isOnline && it.isCrying && !it.isQuietHour(hour) }
         val alertText = when {
             fall != null -> "تنبيه عاجل: رصد سقوط مفاجئ في (${fall.effectiveDisplayName})!"
             sos != null -> "نداء عاجل من (${sos.effectiveDisplayName})!"
@@ -1037,6 +1055,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             outside != null -> "تنبيه: (${outside.effectiveDisplayName}) خارج المنطقة الآمنة"
             offline != null -> "انقطع الاتصال بجهاز (${offline.effectiveDisplayName}) منذ أكثر من دقيقتين"
             lowBattery != null -> "بطارية جهاز (${lowBattery.effectiveDisplayName}) منخفضة: ${lowBattery.batteryLevel}%"
+            crying != null -> "👶 رُصد بكاء لدى (${crying.effectiveDisplayName})"
             loud != null -> "تنبيه: صوت بكاء أو ضوضاء مرتفعة (${loud.currentDb} dB) في (${loud.effectiveDisplayName})!"
             else -> null
         }
@@ -1096,6 +1115,80 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    // --- AI summary, PDF report, photo requests ---
+
+    private fun selectedDevice(): CareDevice? =
+        _uiState.value.monitoredDevices.firstOrNull { it.deviceId == _uiState.value.selectedMonitorDeviceId }
+
+    fun generateDailySummary() {
+        val dev = selectedDevice() ?: return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isSummaryLoading = true)
+            val res = com.example.ai.DailySummaryGenerator.generate(dev, _uiState.value.logs, _uiState.value.medicines)
+            _uiState.value = _uiState.value.copy(
+                isSummaryLoading = false,
+                dailySummary = res.getOrElse { it.localizedMessage ?: "تعذر إنشاء الملخص" }
+            )
+        }
+    }
+
+    fun dismissDailySummary() {
+        _uiState.value = _uiState.value.copy(dailySummary = null)
+    }
+
+    fun exportReport(context: Context) {
+        val dev = selectedDevice() ?: return
+        viewModelScope.launch {
+            try {
+                val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.example.report.CareReportPdf.build(getApplication(), dev, _uiState.value.logs, _uiState.value.medicines)
+                }
+                com.example.report.CareReportPdf.share(context, file)
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(infoMessage = "تعذر إنشاء التقرير: ${e.localizedMessage}")
+            }
+        }
+    }
+
+    /** Caregiver asks the target phone for a photo; the person there must approve it. */
+    fun requestSnapshot() {
+        val dev = selectedDevice() ?: return
+        viewModelScope.launch {
+            val res = deviceRepo.updateTargetFields(
+                dev.deviceId,
+                mapOf("snapshotRequestAt" to System.currentTimeMillis(), "snapshotRequestedBy" to _uiState.value.session.email)
+            )
+            _uiState.value = _uiState.value.copy(
+                infoMessage = if (res.isSuccess) "أُرسل الطلب. ستظهر الصورة هنا بعد موافقة الشخص على الهاتف الآخر."
+                else "لا تملك صلاحية طلب صورة لهذا الجهاز"
+            )
+        }
+    }
+
+    /** Target: the person approved; takes one photo and uploads it. */
+    fun approveSnapshot(owner: androidx.lifecycle.LifecycleOwner) {
+        val devId = userPrefs.targetDeviceId.value
+        val requestAt = _uiState.value.pendingSnapshotRequest
+        _uiState.value = _uiState.value.copy(pendingSnapshotRequest = 0L, isCapturingSnapshot = true)
+        handledSnapshotRequest = requestAt
+        viewModelScope.launch {
+            try {
+                val b64 = com.example.camera.SnapshotCapturer.captureBase64Jpeg(getApplication(), owner)
+                deviceRepo.uploadSnapshot(devId, b64)
+            } catch (e: Exception) {
+                _uiState.value = _uiState.value.copy(targetErrorMessage = "تعذر التقاط الصورة: ${e.localizedMessage}")
+            } finally {
+                _uiState.value = _uiState.value.copy(isCapturingSnapshot = false)
+            }
+        }
+    }
+
+    fun declineSnapshot() {
+        handledSnapshotRequest = _uiState.value.pendingSnapshotRequest
+        _uiState.value = _uiState.value.copy(pendingSnapshotRequest = 0L)
+    }
+
 
     fun showPairDialog(show: Boolean) {
         _uiState.value = _uiState.value.copy(
