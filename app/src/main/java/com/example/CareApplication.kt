@@ -8,6 +8,7 @@ import com.google.firebase.FirebaseOptions
 class CareApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        com.example.notifications.NotificationChannels.createAll(this)
         initFirebaseSafely()
         try {
             if (FirebaseApp.getApps(this).isNotEmpty()) AppCheckInstaller.install()

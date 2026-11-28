@@ -39,3 +39,17 @@ jobs:
             app/build/reports
             app/build/outputs/apk/debug/*.apk
           retention-days: 7
+
+  functions:
+    runs-on: ubuntu-latest
+    if: ${{ hashFiles('functions/package.json') != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Build Cloud Functions
+        working-directory: functions
+        run: |
+          npm ci
+          npm run build

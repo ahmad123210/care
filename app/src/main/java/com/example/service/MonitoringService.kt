@@ -1,0 +1,269 @@
+package com.example.service
+
+import android.Manifest
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.data.model.CareDevice
+import com.example.data.model.CareLogEntry
+import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.repository.DeviceRepository
+import com.example.notifications.NotificationChannels
+import com.example.reminders.MedicineAlarmScheduler
+import com.example.util.SensorMonitorManager
+import com.example.util.TelemetryUploadPolicy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+/**
+ * Foreground service that keeps monitoring running on the target phone while the
+ * screen is off or the app is in the background. It always shows an ongoing
+ * notification so the person using the phone knows monitoring is active.
+ */
+class MonitoringService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private lateinit var sensors: SensorMonitorManager
+    private val deviceRepo = DeviceRepository()
+    private val policy = TelemetryUploadPolicy()
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    @Volatile private var latestDevice: CareDevice? = null
+    private var started = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        sensors = SensorMonitorManager(applicationContext)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopMonitoring(userRequested = true)
+            return START_NOT_STICKY
+        }
+
+        val deviceId = UserPreferencesRepository(applicationContext).targetDeviceId.value
+        if (deviceId.isBlank()) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), foregroundTypes())
+        } catch (e: Exception) {
+            // E.g. started from the background on Android 12+, or a permission was revoked.
+            Log.e(TAG, "Could not start foreground monitoring", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (!started) {
+            started = true
+            acquireWakeLock()
+            startPipelines(deviceId)
+        }
+        return START_STICKY
+    }
+
+    private fun startPipelines(deviceId: String) {
+        sensors.startMonitoring()
+
+        // Device settings (sound threshold, pause) and caregiver changes.
+        scope.launch {
+            deviceRepo.observeTargetDevice(deviceId).collectLatest { dev ->
+                latestDevice = dev
+                if (dev != null && !dev.isMonitoringActive) {
+                    stopMonitoring(userRequested = false)
+                }
+            }
+        }
+
+        // Medicine alarms follow the schedule the caregivers manage.
+        scope.launch {
+            deviceRepo.observeMedicines(deviceId).collectLatest { meds ->
+                MedicineAlarmScheduler.scheduleAll(applicationContext, deviceId, meds)
+            }
+        }
+
+        // Throttled telemetry upload.
+        scope.launch {
+            var wasFall = false
+            sensors.telemetry.collectLatest { tel ->
+                val now = System.currentTimeMillis()
+                val threshold = latestDevice?.soundThresholdDb ?: 65
+
+                if (policy.shouldUpload(tel, threshold, now)) {
+                    deviceRepo.updateDeviceTelemetry(
+                        deviceId = deviceId,
+                        currentDb = tel.currentDb,
+                        movementStatus = tel.movementStatus,
+                        isFallDetected = tel.isFallDetected,
+                        batteryPct = tel.batteryPct,
+                        isCharging = tel.isCharging,
+                        latitude = tel.latitude,
+                        longitude = tel.longitude
+                    )
+                }
+
+                if (tel.isFallDetected && !wasFall) {
+                    deviceRepo.publishLogEntry(
+                        CareLogEntry(
+                            deviceId = deviceId,
+                            eventType = "FALL",
+                            title = "رصد سقوط مفاجئ!",
+                            details = "تم رصد حركة سقوط مفاجئة للجهاز"
+                        )
+                    )
+                }
+                wasFall = tel.isFallDetected
+
+                if (!tel.isFallDetected && policy.shouldLogSound(tel, threshold, now)) {
+                    deviceRepo.publishLogEntry(
+                        CareLogEntry(
+                            deviceId = deviceId,
+                            eventType = "SOUND",
+                            title = "ارتفاع ملحوظ في مستوى الصوت",
+                            details = "مستوى الضوضاء بلغ ${tel.currentDb} dB"
+                        )
+                    )
+                }
+
+                if (policy.shouldReportLowBattery(tel, CareDevice.LOW_BATTERY_PCT)) {
+                    deviceRepo.publishLogEntry(
+                        CareLogEntry(
+                            deviceId = deviceId,
+                            eventType = "BATTERY",
+                            title = "البطارية منخفضة",
+                            details = "نسبة البطارية ${tel.batteryPct}%"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun foregroundTypes(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        // "health" covers the motion sensor (fall detection) and needs only a normal permission.
+        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
+        if (granted(Manifest.permission.RECORD_AUDIO)) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        }
+        if (granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        }
+        return types
+    }
+
+    private fun granted(permission: String) =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun buildNotification() = NotificationCompat.Builder(this, NotificationChannels.MONITORING)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle("المراقبة نشطة")
+        .setContentText(describeSharing())
+        .setStyle(NotificationCompat.BigTextStyle().bigText(describeSharing()))
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setCategory(NotificationCompat.CATEGORY_SERVICE)
+        .setContentIntent(
+            PendingIntent.getActivity(
+                this, 0, Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        )
+        .addAction(
+            0, "إيقاف المراقبة",
+            PendingIntent.getService(
+                this, 1, Intent(this, MonitoringService::class.java).setAction(ACTION_STOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        )
+        .build()
+
+    private fun describeSharing(): String {
+        val parts = mutableListOf("الحركة والسقوط", "البطارية")
+        if (granted(Manifest.permission.RECORD_AUDIO)) parts.add(0, "مستوى الصوت (دون تسجيل)")
+        if (granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+            parts.add("الموقع")
+        }
+        return "يُشارك مع الرعاة الموافَق عليهم: " + parts.joinToString("، ")
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            // Keeps sensor sampling alive with the screen off; released when monitoring stops.
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CareMonitor:monitoring").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Wake lock unavailable: ${e.message}")
+        }
+    }
+
+    private fun stopMonitoring(userRequested: Boolean) {
+        val deviceId = UserPreferencesRepository(applicationContext).targetDeviceId.value
+        if (userRequested && deviceId.isNotBlank()) {
+            scope.launch {
+                deviceRepo.publishLogEntry(
+                    CareLogEntry(
+                        deviceId = deviceId,
+                        eventType = "MONITORING",
+                        title = "أوقف صاحب الهاتف المراقبة",
+                        details = "من الإشعار"
+                    )
+                )
+            }
+        }
+        sensors.stopMonitoring()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        sensors.stopMonitoring()
+        try { wakeLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
+        (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(NOTIFICATION_ID)
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "MonitoringService"
+        const val NOTIFICATION_ID = 4101
+        const val ACTION_STOP = "com.example.action.STOP_MONITORING"
+
+        fun start(context: Context) {
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, MonitoringService::class.java))
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not start monitoring service", e)
+            }
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, MonitoringService::class.java))
+        }
+    }
+}

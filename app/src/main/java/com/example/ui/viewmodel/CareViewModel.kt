@@ -24,7 +24,7 @@ import com.example.data.repository.CareLocalRepository
 import com.example.data.repository.DeviceRepository
 import com.example.util.AudioMessageManager
 import com.example.util.NumberUtils
-import com.example.util.SensorMonitorManager
+import com.example.service.MonitoringService
 import com.example.util.SpeechRecognitionHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 data class CareUiState(
     val currentRole: AppRole? = null,
@@ -109,7 +110,6 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
     private val authRepo = AuthRepository()
     private val deviceRepo = DeviceRepository()
     private val localRepo = CareLocalRepository(application)
-    private val sensorMonitorManager = SensorMonitorManager(application)
     private val audioManager = AudioMessageManager(application)
 
     private var speechHelper: SpeechRecognitionHelper? = null
@@ -177,7 +177,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     null -> {
-                        sensorMonitorManager.stopMonitoring()
+                        MonitoringService.stop(getApplication())
                     }
                 }
             }
@@ -236,7 +236,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
         observeMedicinesJob?.cancel()
         observeMedicinesJob = viewModelScope.launch {
             try {
-                localRepo.getMedicines(devId).collectLatest { meds ->
+                deviceRepo.observeMedicines(devId).collectLatest { meds ->
                     _uiState.value = _uiState.value.copy(medicines = meds)
                 }
             } catch (e: Exception) {
@@ -272,7 +272,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetRole() {
-        sensorMonitorManager.stopMonitoring()
+        MonitoringService.stop(getApplication())
         userPrefs.clearRole()
         userPrefs.setTargetPaired(false)
         _uiState.value = _uiState.value.copy(currentRole = null, isTargetPaired = false)
@@ -471,7 +471,8 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                     targetErrorMessage = null
                 )
                 startTargetCountdown(dev.pairingCodeExpiresAt)
-                startRealSensorMonitoring(deviceId)
+                // Sensors run in a foreground service so monitoring continues with the screen off.
+                MonitoringService.start(getApplication())
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isTargetLoading = false,
@@ -501,47 +502,6 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                             audioManager.playVoiceMessage(audio)
                         }
                     }
-                }
-            }
-        }
-    }
-
-    private fun startRealSensorMonitoring(deviceId: String) {
-        sensorMonitorManager.startMonitoring()
-        telemetryCollectionJob?.cancel()
-        telemetryCollectionJob = viewModelScope.launch {
-            sensorMonitorManager.telemetry.collectLatest { tel ->
-                deviceRepo.updateDeviceTelemetry(
-                    deviceId = deviceId,
-                    currentDb = tel.currentDb,
-                    movementStatus = tel.movementStatus,
-                    isFallDetected = tel.isFallDetected,
-                    batteryPct = tel.batteryPct,
-                    isCharging = tel.isCharging,
-                    latitude = tel.latitude,
-                    longitude = tel.longitude
-                )
-
-                if (tel.isFallDetected) {
-                    val fallLog = CareLogEntry(
-                        deviceId = deviceId,
-                        eventType = "FALL",
-                        title = "رصد سقوط مفاجئ!",
-                        details = "تم رصد حركة سقوط مفاجئة للجهاز",
-                        timestamp = System.currentTimeMillis()
-                    )
-                    deviceRepo.publishLogEntry(fallLog)
-                    localRepo.logEvent(fallLog)
-                } else if (tel.currentDb > 65) {
-                    val soundLog = CareLogEntry(
-                        deviceId = deviceId,
-                        eventType = "SOUND",
-                        title = "ارتفاع ملحوظ في مستوى الصوت",
-                        details = "مستوى الضوضاء بلغ ${tel.currentDb} dB",
-                        timestamp = System.currentTimeMillis()
-                    )
-                    deviceRepo.publishLogEntry(soundLog)
-                    localRepo.logEvent(soundLog)
                 }
             }
         }
@@ -896,8 +856,11 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 timeMinute = minute,
                 isAutoSpeech = isAutoSpeech
             )
-            localRepo.saveMedicine(med)
-            _uiState.value = _uiState.value.copy(showAddMedicineDialog = false)
+            val saved = deviceRepo.saveMedicine(med)
+            _uiState.value = _uiState.value.copy(
+                showAddMedicineDialog = false,
+                infoMessage = if (saved.isFailure) "تعذر حفظ الدواء: ${saved.exceptionOrNull()?.localizedMessage}" else null
+            )
 
             val log = CareLogEntry(
                 id = "log_${System.currentTimeMillis()}",
@@ -913,7 +876,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
 
     fun acknowledgeMedicine(medicine: MedicineSchedule) {
         viewModelScope.launch {
-            localRepo.markMedicineTaken(medicine.id, true)
+            deviceRepo.markMedicineTaken(medicine.deviceId.ifBlank { userPrefs.targetDeviceId.value }, medicine.id)
             audioManager.speakAloud("شكراً لك، تم تسجيل أخذ دواء ${medicine.name}")
             deviceRepo.notifyCompletion(medicine.deviceId, "تناول دواء ${medicine.name}")
         }
@@ -1001,11 +964,48 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Monitor Actions ---
 
+    private var rawMonitoredDevices: List<CareDevice> = emptyList()
+    private var stalenessTickerJob: Job? = null
+
+    /**
+     * Applies derived state to the devices: offline when no heartbeat for 2 minutes,
+     * and the alert banner (fall, SOS, missed medicine, offline, low battery, loud sound).
+     */
+    private fun publishMonitoredDevices() {
+        val now = System.currentTimeMillis()
+        val list = rawMonitoredDevices.map { it.copy(isOnline = !it.isStale(now)) }
+        val fall = list.firstOrNull { it.isFallDetected }
+        val sos = list.firstOrNull { it.activeRequest?.type == "SOS" && it.activeRequest?.isResolved == false }
+        val missed = list.firstOrNull {
+            !it.missedMedicineAlert.isNullOrBlank() && now - it.missedMedicineAt < 6 * 3600 * 1000L
+        }
+        val offline = list.firstOrNull { !it.isOnline && it.isMonitoringActive }
+        val lowBattery = list.firstOrNull { it.isOnline && !it.isCharging && it.batteryLevel < CareDevice.LOW_BATTERY_PCT }
+        val loud = list.firstOrNull { it.isOnline && it.currentDb > it.soundThresholdDb }
+        val alertText = when {
+            fall != null -> "تنبيه عاجل: رصد سقوط مفاجئ في (${fall.effectiveDisplayName})!"
+            sos != null -> "نداء عاجل من (${sos.effectiveDisplayName})!"
+            missed != null -> "تنبيه دواء: ${missed.missedMedicineAlert}"
+            offline != null -> "انقطع الاتصال بجهاز (${offline.effectiveDisplayName}) منذ أكثر من دقيقتين"
+            lowBattery != null -> "بطارية جهاز (${lowBattery.effectiveDisplayName}) منخفضة: ${lowBattery.batteryLevel}%"
+            loud != null -> "تنبيه: صوت بكاء أو ضوضاء مرتفعة (${loud.currentDb} dB) في (${loud.effectiveDisplayName})!"
+            else -> null
+        }
+        _uiState.value = _uiState.value.copy(monitoredDevices = list, activeAlertText = alertText)
+    }
+
     private fun startObservingMonitoredDevices(monitorId: String) {
+        registerPushToken(monitorId)
+        stalenessTickerJob?.cancel()
+        stalenessTickerJob = viewModelScope.launch {
+            while (true) {
+                delay(30_000L)
+                if (rawMonitoredDevices.isNotEmpty()) publishMonitoredDevices()
+            }
+        }
         observeDevicesJob?.cancel()
         observeDevicesJob = viewModelScope.launch {
             deviceRepo.observeMonitoredDevices(monitorId).collectLatest { list ->
-                _uiState.value = _uiState.value.copy(monitoredDevices = list)
 
                 // As owner, remove caregivers whose access duration has passed.
                 list.filter { it.ownerUserId == monitorId }.forEach { dev ->
@@ -1019,18 +1019,8 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                     selectMonitorDevice(selected)
                 }
 
-                // Check for active alerts (crying or fall)
-                val alertDevice = list.firstOrNull { it.isFallDetected || it.currentDb > it.soundThresholdDb }
-                if (alertDevice != null) {
-                    val alertText = if (alertDevice.isFallDetected) {
-                        "تنبيه عاجل: رصد سقوط مفاجئ في (${alertDevice.name})!"
-                    } else {
-                        "تنبيه: صوت بكاء أو ضوضاء مرتفعة (${alertDevice.currentDb} dB) في (${alertDevice.name})!"
-                    }
-                    _uiState.value = _uiState.value.copy(activeAlertText = alertText)
-                } else {
-                    _uiState.value = _uiState.value.copy(activeAlertText = null)
-                }
+                rawMonitoredDevices = list
+                publishMonitoredDevices()
 
                 // Check for live intercom audio from Patient
                 val livePatientDev = list.firstOrNull {
@@ -1040,6 +1030,19 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                     lastPlayedIntercomTimestamp = livePatientDev.liveIntercomTimestamp
                     audioManager.playVoiceMessage(livePatientDev.liveIntercomAudio!!)
                 }
+            }
+        }
+    }
+
+    /** Saves this phone's FCM token so the caregiver gets alerts while the app is closed. */
+    private fun registerPushToken(userId: String) {
+        if (userId.isBlank()) return
+        viewModelScope.launch {
+            try {
+                val token = com.google.firebase.messaging.FirebaseMessaging.getInstance().token.await()
+                deviceRepo.saveMessagingToken(userId, token)
+            } catch (e: Exception) {
+                android.util.Log.w("CareViewModel", "FCM token unavailable: ${e.message}")
             }
         }
     }
@@ -1107,7 +1110,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
     fun confirmDeleteAllData() {
         val currentUserId = _uiState.value.session.userId
         viewModelScope.launch {
-            sensorMonitorManager.stopMonitoring()
+            MonitoringService.stop(getApplication())
             deviceRepo.deleteAllUserData(currentUserId)
             userPrefs.clearAll()
             authRepo.signOut()
@@ -1126,7 +1129,6 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
-        sensorMonitorManager.stopMonitoring()
         audioManager.cleanup()
         speechHelper?.stopListening()
     }
