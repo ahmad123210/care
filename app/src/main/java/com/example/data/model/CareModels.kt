@@ -1,0 +1,359 @@
+package com.example.data.model
+
+import java.util.Locale
+
+/**
+ * Operating mode for the care receiver device.
+ */
+enum class CareMode {
+    CHILD,  // Baby / Child monitoring (crying, sleep, soothing)
+    ELDER   // Patient / Senior / Special needs (mobility, visual, hearing, routine, assistance)
+}
+
+/**
+ * Device role within the Care Monitor ecosystem.
+ */
+enum class AppRole {
+    TARGET,  // Device placed with child or patient
+    MONITOR  // Device carried by caregiver, parent, nurse, or doctor
+}
+
+/**
+ * Multi-caregiver delegated role.
+ */
+enum class CaregiverRole(val labelAr: String) {
+    OWNER("الراعي الأساسي"),
+    NURSE("ممرضة / مساعد رعاية"),
+    NANNY("مربية أطفال"),
+    DOCTOR("طبيب معالج"),
+    VISITOR("زائر مؤقت")
+}
+
+/**
+ * Supported UI languages.
+ */
+enum class AppLanguage(val code: String, val displayName: String) {
+    ARABIC("ar", "العربية"),
+    ENGLISH("en", "English")
+}
+
+/**
+ * Standard quick accessibility request cards for patients/elders.
+ */
+enum class QuickRequestType(val titleAr: String, val iconEmoji: String, val spokenPhraseAr: String) {
+    WATER("مياه للشرب", "💧", "أحتاج إلى مياه للشرب من فضلك"),
+    BATHROOM("دورة المياه", "🚻", "أحتاج مساعدة للذهاب لدورة المياه"),
+    SOS("نداء عاجل", "🚨", "نداء عاجل! أحتاج لمساعدتك فوراً"),
+    SIT_UP("مساعدة للجلوس", "🪑", "أريد المساعدة للجلوس"),
+    LIE_DOWN("الاستلقاء", "🛏️", "أريد الاستلقاء للراحة"),
+    TV("تشغيل التلفاز", "📺", "من فضلك أريد تشغيل التلفاز"),
+    MEDICINE("طلب الدواء / ألم", "💊", "حان وقت الدواء أو أشعر بألم"),
+    FAMILY("مراسلة العائلة", "📞", "أريد التحدث مع أحد أفراد العائلة"),
+    FOOD("وجبة طعام", "🍲", "أشعر بالجوع وأريد وجبة طعام"),
+    COMFORT("أشعر بالبرد / الحر", "🌡️", "أشعر بتغير في درجات الحرارة وأحتاج لتعديلها")
+}
+
+/**
+ * Reminder card sent by Caregiver to Target phone (e.g. Water, Walk, Medicine, Blood Pressure).
+ */
+data class CareReminderCard(
+    val id: String = "",
+    val title: String = "",
+    val emoji: String = "🔔",
+    val message: String = "",
+    val timestamp: Long = System.currentTimeMillis()
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "id" to id,
+        "title" to title,
+        "emoji" to emoji,
+        "message" to message,
+        "timestamp" to timestamp
+    )
+
+    companion object {
+        fun fromMap(map: Map<String, Any?>?): CareReminderCard? {
+            if (map == null) return null
+            val title = map["title"] as? String ?: return null
+            return CareReminderCard(
+                id = map["id"] as? String ?: "",
+                title = title,
+                emoji = map["emoji"] as? String ?: "🔔",
+                message = map["message"] as? String ?: "",
+                timestamp = (map["timestamp"] as? Number)?.toLong() ?: System.currentTimeMillis()
+            )
+        }
+    }
+}
+
+/**
+ * Active urgent request displayed as a floating widget on the Caregiver device.
+ */
+data class CareActiveRequest(
+    val type: String = "",
+    val title: String = "",
+    val emoji: String = "",
+    val details: String = "",
+    val timestamp: Long = System.currentTimeMillis(),
+    val isResolved: Boolean = false
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "type" to type,
+        "title" to title,
+        "emoji" to emoji,
+        "details" to details,
+        "timestamp" to timestamp,
+        "isResolved" to isResolved
+    )
+
+    companion object {
+        fun fromMap(map: Map<String, Any?>?): CareActiveRequest? {
+            if (map == null) return null
+            val title = map["title"] as? String ?: return null
+            return CareActiveRequest(
+                type = map["type"] as? String ?: "",
+                title = title,
+                emoji = map["emoji"] as? String ?: "✋",
+                details = map["details"] as? String ?: "",
+                timestamp = (map["timestamp"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+                isResolved = map["isResolved"] as? Boolean ?: false
+            )
+        }
+    }
+}
+
+/**
+ * Real-time Care Device state representation.
+ */
+data class CareDevice(
+    val deviceId: String = "",
+    val name: String = "",
+    val patientDisplayName: String = "",
+    val mode: CareMode = CareMode.CHILD,
+    val ownerUserId: String = "",
+    val pairedMonitorIds: List<String> = emptyList(),
+    val pairingCode: String = "",
+    val pairingCodeExpiresAt: Long = 0L,
+    val isMonitoringActive: Boolean = true,
+    val currentDb: Int = 30,
+    val movementStatus: String = "هادئ",
+    val isFallDetected: Boolean = false,
+    val soundThresholdDb: Int = 65,
+    val batteryLevel: Int = 100,
+    val isCharging: Boolean = false,
+    val isOnline: Boolean = true,
+    val lastHeartbeat: Long = System.currentTimeMillis(),
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val latestSnapshotUrl: String? = null,
+    val activeRequest: CareActiveRequest? = null,
+    val activeReminderCard: CareReminderCard? = null,
+    val latestCompletionAlert: String? = null,
+    val liveIntercomAudio: String? = null,
+    val liveIntercomSender: String? = null,
+    val liveIntercomTimestamp: Long = 0L
+) {
+    val effectiveDisplayName: String
+        get() = patientDisplayName.ifBlank { name.ifBlank { if (mode == CareMode.CHILD) "الطفل" else "المريض" } }
+
+    fun toMap(): Map<String, Any?> = mapOf(
+        "deviceId" to deviceId,
+        "name" to name,
+        "patientDisplayName" to patientDisplayName,
+        "mode" to mode.name,
+        "ownerUserId" to ownerUserId,
+        "pairedMonitorIds" to pairedMonitorIds,
+        "pairingCode" to pairingCode,
+        "pairingCodeExpiresAt" to pairingCodeExpiresAt,
+        "isMonitoringActive" to isMonitoringActive,
+        "currentDb" to currentDb,
+        "movementStatus" to movementStatus,
+        "isFallDetected" to isFallDetected,
+        "soundThresholdDb" to soundThresholdDb,
+        "batteryLevel" to batteryLevel,
+        "isCharging" to isCharging,
+        "isOnline" to isOnline,
+        "lastHeartbeat" to lastHeartbeat,
+        "latitude" to latitude,
+        "longitude" to longitude,
+        "latestSnapshotUrl" to latestSnapshotUrl,
+        "activeRequest" to activeRequest?.toMap(),
+        "activeReminderCard" to activeReminderCard?.toMap(),
+        "latestCompletionAlert" to latestCompletionAlert,
+        "liveIntercomAudio" to liveIntercomAudio,
+        "liveIntercomSender" to liveIntercomSender,
+        "liveIntercomTimestamp" to liveIntercomTimestamp
+    )
+
+    companion object {
+        @Suppress("UNCHECKED_CAST")
+        fun fromMap(id: String, map: Map<String, Any?>): CareDevice {
+            val modeStr = map["mode"] as? String ?: CareMode.CHILD.name
+            val mode = try { CareMode.valueOf(modeStr) } catch (_: Exception) { CareMode.CHILD }
+            val monitors = (map["pairedMonitorIds"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+            val reqMap = map["activeRequest"] as? Map<String, Any?>
+            val cardMap = map["activeReminderCard"] as? Map<String, Any?>
+
+            return CareDevice(
+                deviceId = id,
+                name = map["name"] as? String ?: "",
+                patientDisplayName = map["patientDisplayName"] as? String ?: "",
+                mode = mode,
+                ownerUserId = map["ownerUserId"] as? String ?: "",
+                pairedMonitorIds = monitors,
+                pairingCode = map["pairingCode"] as? String ?: "",
+                pairingCodeExpiresAt = (map["pairingCodeExpiresAt"] as? Number)?.toLong() ?: 0L,
+                isMonitoringActive = map["isMonitoringActive"] as? Boolean ?: true,
+                currentDb = (map["currentDb"] as? Number)?.toInt() ?: 30,
+                movementStatus = map["movementStatus"] as? String ?: "هادئ",
+                isFallDetected = map["isFallDetected"] as? Boolean ?: false,
+                soundThresholdDb = (map["soundThresholdDb"] as? Number)?.toInt() ?: 65,
+                batteryLevel = (map["batteryLevel"] as? Number)?.toInt() ?: 100,
+                isCharging = map["isCharging"] as? Boolean ?: false,
+                isOnline = map["isOnline"] as? Boolean ?: true,
+                lastHeartbeat = (map["lastHeartbeat"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+                latitude = (map["latitude"] as? Number)?.toDouble() ?: 0.0,
+                longitude = (map["longitude"] as? Number)?.toDouble() ?: 0.0,
+                latestSnapshotUrl = map["latestSnapshotUrl"] as? String,
+                activeRequest = CareActiveRequest.fromMap(reqMap),
+                activeReminderCard = CareReminderCard.fromMap(cardMap),
+                latestCompletionAlert = map["latestCompletionAlert"] as? String,
+                liveIntercomAudio = map["liveIntercomAudio"] as? String,
+                liveIntercomSender = map["liveIntercomSender"] as? String,
+                liveIntercomTimestamp = (map["liveIntercomTimestamp"] as? Number)?.toLong() ?: 0L
+            )
+        }
+    }
+}
+
+/**
+ * Quick voice, text, or photo message exchanged between patient/child and monitor.
+ */
+data class CareMessage(
+    val id: String = "",
+    val deviceId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderRole: String = "PATIENT", // PATIENT, CAREGIVER
+    val text: String = "",
+    val audioBase64: String? = null,
+    val audioDurationSeconds: Int = 0,
+    val imageBase64: String? = null,
+    val isAutoPlay: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis(),
+    val isRead: Boolean = false
+) {
+    fun toMap(): Map<String, Any?> = mapOf(
+        "id" to id,
+        "deviceId" to deviceId,
+        "senderId" to senderId,
+        "senderName" to senderName,
+        "senderRole" to senderRole,
+        "text" to text,
+        "audioBase64" to audioBase64,
+        "audioDurationSeconds" to audioDurationSeconds,
+        "imageBase64" to imageBase64,
+        "isAutoPlay" to isAutoPlay,
+        "timestamp" to timestamp,
+        "isRead" to isRead
+    )
+
+    companion object {
+        fun fromMap(id: String, map: Map<String, Any?>): CareMessage = CareMessage(
+            id = id,
+            deviceId = map["deviceId"] as? String ?: "",
+            senderId = map["senderId"] as? String ?: "",
+            senderName = map["senderName"] as? String ?: "",
+            senderRole = map["senderRole"] as? String ?: "PATIENT",
+            text = map["text"] as? String ?: "",
+            audioBase64 = map["audioBase64"] as? String,
+            audioDurationSeconds = (map["audioDurationSeconds"] as? Number)?.toInt() ?: 0,
+            imageBase64 = map["imageBase64"] as? String,
+            isAutoPlay = map["isAutoPlay"] as? Boolean ?: false,
+            timestamp = (map["timestamp"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+            isRead = map["isRead"] as? Boolean ?: false
+        )
+    }
+}
+
+/**
+ * Scheduled medicine or daily routine reminder.
+ */
+data class MedicineSchedule(
+    val id: String = "",
+    val deviceId: String = "",
+    val name: String = "",
+    val dosage: String = "",
+    val timeHour: Int = 8,
+    val timeMinute: Int = 0,
+    val isAutoSpeech: Boolean = true,
+    val isTakenToday: Boolean = false,
+    val notes: String = ""
+) {
+    val formattedTime: String
+        get() = String.format(Locale.US, "%02d:%02d", timeHour, timeMinute)
+}
+
+/**
+ * Delegated caregiver team member with fine-grained access and duration.
+ */
+data class CaregiverMember(
+    val userId: String = "",
+    val email: String = "",
+    val role: CaregiverRole = CaregiverRole.NURSE,
+    val durationHours: Int = 24, // 0 = permanent
+    val createdAt: Long = System.currentTimeMillis(),
+    val expiresAt: Long = 0L,
+    val canEditMedicine: Boolean = true,
+    val canTakeSnapshot: Boolean = true,
+    val canChangeSettings: Boolean = false
+) {
+    val isExpired: Boolean
+        get() = expiresAt in 1 until System.currentTimeMillis()
+}
+
+/**
+ * Event log entry for timeline and analytics.
+ */
+data class CareLogEntry(
+    val id: String = "",
+    val deviceId: String = "",
+    val eventType: String = "", // SOUND, FALL, BATTERY, DISCONNECT, REQUEST, MEDICINE, VOICE, REMINDER
+    val title: String = "",
+    val details: String = "",
+    val timestamp: Long = System.currentTimeMillis(),
+    val isSynced: Boolean = true
+) {
+    fun toMap(): Map<String, Any?> = mapOf(
+        "id" to id,
+        "deviceId" to deviceId,
+        "eventType" to eventType,
+        "title" to title,
+        "details" to details,
+        "timestamp" to timestamp,
+        "isSynced" to isSynced
+    )
+
+    companion object {
+        fun fromMap(id: String, map: Map<String, Any?>): CareLogEntry = CareLogEntry(
+            id = id,
+            deviceId = map["deviceId"] as? String ?: "",
+            eventType = map["eventType"] as? String ?: "",
+            title = map["title"] as? String ?: "",
+            details = map["details"] as? String ?: "",
+            timestamp = (map["timestamp"] as? Number)?.toLong() ?: System.currentTimeMillis(),
+            isSynced = map["isSynced"] as? Boolean ?: true
+        )
+    }
+}
+
+/**
+ * Current user authentication session representation.
+ */
+data class UserSession(
+    val userId: String = "",
+    val email: String = "",
+    val idToken: String = "",
+    val isAuthenticated: Boolean = false,
+    val isDemoMode: Boolean = false
+)

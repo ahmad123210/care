@@ -1,0 +1,6 @@
+{
+  "name": "Care Monitor",
+  "description": "Smart child and elder care monitoring application with real-time alerts and privacy-first features.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

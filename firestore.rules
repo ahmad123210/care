@@ -1,0 +1,11 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Allow full read/write for all care monitor collections to ensure instant cloud sync
+    // between Monitor, Patient, and Child devices without permission drop.
+    match /{document=**} {
+      allow read, write: if true;
+    }
+  }
+}

@@ -1,0 +1,77 @@
+<resources>
+    <string name="app_name">حارس الرعاية</string>
+
+    <!-- Language -->
+    <string name="language_title">اللغة / Language</string>
+    <string name="lang_ar">العربية</string>
+    <string name="lang_en">English</string>
+
+    <!-- Role Selection -->
+    <string name="select_role_title">اختر دور هذا الجهاز</string>
+    <string name="select_role_subtitle">حدد كيفية استخدام هذا الهاتف في نظام الرعاية والمراقبة</string>
+    <string name="role_monitor_title">جهاز الراعي (المراقب)</string>
+    <string name="role_monitor_desc">هاتفك الشخصي لتلقي تنبيهات الأصوات، ومتابعة لوحة المراقبة، وتغيير الأوضاع عن بُعد.</string>
+    <string name="role_target_title">جهاز الرعاية (الهدف)</string>
+    <string name="role_target_desc">الهاتف الذي يوضع بجوار الطفل أو كبير السن للاستماع الآمن ورصد الحركة وتنبيه الراعي.</string>
+    <string name="confirm_role">المتابعة كـ %1$s</string>
+
+    <!-- Care Mode -->
+    <string name="mode_child">وضع الطفل</string>
+    <string name="mode_child_desc">مخصص للأطفال والرضع: استشعار البكاء، مراقبة النوم، وتنبيهات ارتفاع الصوت.</string>
+    <string name="mode_elder">وضع كبير السن</string>
+    <string name="mode_elder_desc">مخصص للمسنين: تنبيهات الهدوء الطويل، كشف السقوط، وزر الطوارئ وتذكير الرعاية.</string>
+    <string name="switch_to_child">التحويل لوضع الطفل</string>
+    <string name="switch_to_elder">التحويل لوضع كبير السن</string>
+    <string name="current_mode_label">الوضع النشط: %1$s</string>
+
+    <!-- Auth -->
+    <string name="auth_title_sign_in">تسجيل دخول الراعي</string>
+    <string name="auth_title_sign_up">إنشاء حساب راعي جديد</string>
+    <string name="email_label">البريد الإلكتروني</string>
+    <string name="password_label">كلمة المرور</string>
+    <string name="confirm_password_label">تأكيد كلمة المرور</string>
+    <string name="btn_sign_in">تسجيل الدخول</string>
+    <string name="btn_sign_up">إنشاء الحساب</string>
+    <string name="btn_sign_in_google">المتابعة باستخدام حساب Google</string>
+    <string name="switch_to_sign_up">ليس لديك حساب؟ أنشئ حساباً جديداً</string>
+    <string name="switch_to_sign_in">لديك حساب بالفعل؟ سجّل دخولك</string>
+    <string name="sign_out">تسجيل الخروج</string>
+    <string name="auth_error_generic">فشلت عملية المصادقة. يرجى التأكد من البريد وكلمة المرور.</string>
+    <string name="auth_passwords_mismatch">كلمتا المرور غير متطابقتين.</string>
+
+    <!-- Target Setup & Pairing -->
+    <string name="target_screen_title">جهاز الرعاية (الهدف)</string>
+    <string name="pairing_code_header">رمز الاقتران</string>
+    <string name="pairing_code_instruction">أدخل هذا الرمز المكون من 6 أرقام في هاتف الراعي (المراقب) لإتمام الربط:</string>
+    <string name="code_expires_in">ينتهي الرمز خلال %1$d ثانية</string>
+    <string name="generate_new_code">توليد رمز جديد</string>
+    <string name="waiting_for_monitor">في انتظار اتصال هاتف الراعي...</string>
+    <string name="target_paired_status">الحالة: مقترن وجاهز للرعاية</string>
+    <string name="paired_caregiver_id">الراعي المرتبط: %1$s</string>
+    <string name="target_privacy_notice">إشعار خصوصية Google Play: يعمل هذا الجهاز في وضع الرعاية بموافقتك الكاملة والمعلنة فقط. يظهر إشعار دائم وواضح في شريط النظام طوال فترة المراقبة ولا يعمل أي نشاط في الخفاء.</string>
+
+    <!-- Monitor Dashboard & Pairing -->
+    <string name="monitor_dashboard_title">لوحة الرعاية والمراقبة</string>
+    <string name="paired_devices_title">الأجهزة المرتبطة برعايتك</string>
+    <string name="no_devices_paired">لا توجد أجهزة مرتبطة حالياً. اضغط على الزر أدناه لربط أول جهاز رعاية.</string>
+    <string name="btn_add_device">ربط جهاز رعاية جديد</string>
+    <string name="pair_dialog_title">ربط جهاز رعاية برمز</string>
+    <string name="pair_dialog_desc">أدخل الرمز المكون من 6 أرقام الظاهر على شاشة هاتف الهدف:</string>
+    <string name="device_name_label">اسم الجهاز (مثال: غرفة الصغير، الوالد)</string>
+    <string name="pair_code_input_label">رمز الاقتران (6 أرقام)</string>
+    <string name="btn_confirm_pair">تأكيد الربط</string>
+    <string name="btn_cancel">إلغاء</string>
+    <string name="pairing_success">تم ربط جهاز الرعاية بنجاح!</string>
+    <string name="pairing_failed">رمز الاقتران غير صحيح أو انتهت صلاحيته. يرجى توليد رمز جديد من هاتف الهدف.</string>
+    <string name="device_online">متصل</string>
+    <string name="device_offline">غير متصل</string>
+    <string name="last_seen">آخر نبضة: %1$s</string>
+    <string name="unlink_device">إلغاء ربط الجهاز</string>
+
+    <!-- Privacy & Data Deletion -->
+    <string name="delete_all_data_title">حذف كافة البيانات (الخصوصية)</string>
+    <string name="delete_all_data_desc">مسح شامل لجميع الأجهزة المقترنة والسجلات وحسابك نهائياً وفق معايير Google Play.</string>
+    <string name="btn_delete_all_data">حذف جميع بياناتي نهائياً</string>
+    <string name="confirm_delete_prompt">هل أنت متأكد من رغبتك في حذف كافة البيانات نهائياً؟ هذا الإجراء لا يمكن التراجع عنه.</string>
+    <string name="data_deleted_success">تم مسح جميع البيانات والأجهزة المقترنة بنجاح.</string>
+</resources>

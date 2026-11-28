@@ -1,0 +1,83 @@
+<resources>
+    <string name="app_name">Care Monitor</string>
+
+    <!-- Language -->
+    <string name="language_title">Language / اللغة</string>
+    <string name="lang_ar">العربية</string>
+    <string name="lang_en">English</string>
+
+    <!-- Role Selection -->
+    <string name="select_role_title">Select Device Role</string>
+    <string name="select_role_subtitle">Choose how this phone will be used in Care Monitor</string>
+    <string name="role_monitor_title">Monitor Device (Caregiver)</string>
+    <string name="role_monitor_desc">Your personal phone to receive sound alerts, view status, and care for child or elder remotely.</string>
+    <string name="role_target_title">Care Target Device</string>
+    <string name="role_target_desc">The phone that stays beside the baby/child or senior citizen to detect sound and ensure safety.</string>
+    <string name="confirm_role">Continue as %1$s</string>
+
+    <!-- Care Mode -->
+    <string name="mode_child">Child Mode</string>
+    <string name="mode_child_desc">Focuses on baby sleep, cry detection, and sound threshold alerts.</string>
+    <string name="mode_elder">Elder Mode</string>
+    <string name="mode_elder_desc">Focuses on quietness checks, sudden falls, emergency alerts, and daily care.</string>
+    <string name="switch_to_child">Switch to Child</string>
+    <string name="switch_to_elder">Switch to Elder</string>
+    <string name="current_mode_label">Active Mode: %1$s</string>
+
+    <!-- Auth -->
+    <string name="auth_title_sign_in">Caregiver Sign In</string>
+    <string name="auth_title_sign_up">Create Caregiver Account</string>
+    <string name="email_label">Email Address</string>
+    <string name="password_label">Password</string>
+    <string name="confirm_password_label">Confirm Password</string>
+    <string name="btn_sign_in">Sign In</string>
+    <string name="btn_sign_up">Create Account</string>
+    <string name="btn_sign_in_google">Sign in with Google</string>
+    <string name="switch_to_sign_up">Don\'t have an account? Sign up</string>
+    <string name="switch_to_sign_in">Already have an account? Sign in</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="auth_error_generic">Authentication failed. Please check your credentials.</string>
+    <string name="auth_passwords_mismatch">Passwords do not match.</string>
+
+    <!-- Target Setup & Pairing -->
+    <string name="target_screen_title">Care Target Device</string>
+    <string name="pairing_code_header">Pairing Code</string>
+    <string name="pairing_code_instruction">Enter this 6-digit code in the Monitor (caregiver) phone to link:</string>
+    <string name="code_expires_in">Code expires in %1$ds</string>
+    <string name="generate_new_code">Generate New Code</string>
+    <string name="waiting_for_monitor">Waiting for caregiver to pair...</string>
+    <string name="target_paired_status">Status: Paired &amp; Ready</string>
+    <string name="paired_caregiver_id">Connected Caregiver: %1$s</string>
+    <string name="target_privacy_notice">Google Play Privacy Notice: This device only operates in care mode with your explicit consent. A visible foreground notification is maintained during monitoring.</string>
+
+    <!-- Monitor Dashboard & Pairing -->
+    <string name="monitor_dashboard_title">Care Dashboard</string>
+    <string name="paired_devices_title">Your Monitored Devices</string>
+    <string name="no_devices_paired">No devices paired yet. Click below to add a device.</string>
+    <string name="btn_add_device">Pair Target Device</string>
+    <string name="pair_dialog_title">Pair Target Device</string>
+    <string name="pair_dialog_desc">Enter the 6-digit code shown on the target phone screen:</string>
+    <string name="device_name_label">Device Nickname (e.g. Baby Room, Father)</string>
+    <string name="pair_code_input_label">6-Digit Code</string>
+    <string name="btn_confirm_pair">Link Device</string>
+    <string name="btn_cancel">Cancel</string>
+    <string name="pairing_success">Target device paired successfully!</string>
+    <string name="pairing_failed">Invalid or expired pairing code. Please generate a new code on the target phone.</string>
+    <string name="device_online">Online</string>
+    <string name="device_offline">Offline</string>
+    <string name="last_seen">Last heartbeat: %1$s</string>
+    <string name="unlink_device">Unlink Device</string>
+
+    <!-- Privacy & Data Deletion -->
+    <string name="delete_all_data_title">Delete All Data (Privacy)</string>
+    <string name="delete_all_data_desc">Permanently erase your account, all paired devices, and history per Google Play Policy.</string>
+    <string name="btn_delete_all_data">Delete All Data</string>
+    <string name="confirm_delete_prompt">Are you sure you want to permanently delete all data? This cannot be undone.</string>
+    <string name="data_deleted_success">All data and pairings have been deleted successfully.</string>
+    <string name="paired_devices_count">%1$d devices paired</string>
+    <string name="change_language">Change Language</string>
+    <string name="pair_new_device">Pair New Device</string>
+    <string name="confirm_delete">Delete All</string>
+    <string name="confirm_pair">Link Device</string>
+    <string name="cancel">Cancel</string>
+</resources>

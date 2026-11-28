@@ -1,0 +1,262 @@
+package com.example
+
+import android.Manifest
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AppLanguage
+import com.example.data.model.AppRole
+import com.example.data.model.CareMode
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.ChildInteractionScreen
+import com.example.ui.screens.MonitorDashboardScreen
+import com.example.ui.screens.PatientInteractionScreen
+import com.example.ui.screens.RoleSelectionScreen
+import com.example.ui.screens.TargetPairingScreen
+import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.viewmodel.CareViewModel
+
+class MainActivity : ComponentActivity() {
+
+    private val careViewModel: CareViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        setContent {
+            MyApplicationTheme {
+                CareAppRoot(careViewModel = careViewModel)
+            }
+        }
+    }
+}
+
+@Composable
+fun CareAppRoot(careViewModel: CareViewModel) {
+    val uiState by careViewModel.uiState.collectAsStateWithLifecycle()
+    var showTargetSettingsScreen by remember { mutableStateOf(false) }
+
+    val permissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        if (uiState.currentRole == AppRole.TARGET) {
+            careViewModel.initTargetDevice()
+        }
+    }
+
+    LaunchedEffect(uiState.currentRole) {
+        val permissions = mutableListOf(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        permissionsLauncher.launch(permissions.toTypedArray())
+    }
+
+    val layoutDirection = if (uiState.language == AppLanguage.ARABIC) {
+        LayoutDirection.Rtl
+    } else {
+        LayoutDirection.Ltr
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            when (uiState.currentRole) {
+                null -> {
+                    RoleSelectionScreen(
+                        currentLanguage = uiState.language,
+                        onLanguageChange = careViewModel::setLanguage,
+                        onRoleSelected = careViewModel::selectRole
+                    )
+                }
+
+                AppRole.TARGET -> {
+                    val isPaired = uiState.isTargetPaired || (uiState.targetDevice != null && uiState.targetDevice!!.pairedMonitorIds.isNotEmpty())
+
+                    BackHandler {
+                        if (showTargetSettingsScreen) {
+                            showTargetSettingsScreen = false
+                        } else {
+                            careViewModel.resetRole()
+                        }
+                    }
+
+                    if (isPaired && !showTargetSettingsScreen) {
+                        // Directly open interaction screen upon successful setup / app launch
+                        if (uiState.targetDevice?.mode == CareMode.CHILD) {
+                            ChildInteractionScreen(
+                                device = uiState.targetDevice,
+                                messages = uiState.messages,
+                                isRecordingVoice = uiState.isRecordingVoice,
+                                isPlayingVoice = uiState.isPlayingVoice,
+                                floatingVoiceMessage = uiState.activeFloatingVoiceMessage,
+                                onSendQuickRequest = careViewModel::sendQuickRequest,
+                                onStartVoiceRecord = careViewModel::startVoiceRecording,
+                                onStopAndSendVoiceRecord = { careViewModel.stopAndSendVoiceRecording("PATIENT", false) },
+                                onStartLiveIntercom = { careViewModel.startLiveIntercom("PATIENT") },
+                                onStopLiveIntercom = { careViewModel.stopLiveIntercom("PATIENT") },
+                                onPlayMessageAudio = careViewModel::playMessageAudio,
+                                onPlayFloatingVoice = { uiState.activeFloatingVoiceMessage?.let { careViewModel.playMessageAudio(it) } },
+                                onStopFloatingVoice = careViewModel::stopPlayingAudio,
+                                onDismissFloatingVoice = careViewModel::dismissFloatingVoiceMessage,
+                                onOpenSettings = { showTargetSettingsScreen = true }
+                            )
+                        } else {
+                            PatientInteractionScreen(
+                                device = uiState.targetDevice,
+                                messages = uiState.messages,
+                                medicines = uiState.medicines,
+                                isRecordingVoice = uiState.isRecordingVoice,
+                                isPlayingVoice = uiState.isPlayingVoice,
+                                isVoiceCommandActive = uiState.isVoiceCommandActive,
+                                voiceDurationSeconds = uiState.voiceRecordingSeconds,
+                                floatingVoiceMessage = uiState.activeFloatingVoiceMessage,
+                                onSendQuickRequest = careViewModel::sendQuickRequest,
+                                onStartVoiceRecord = careViewModel::startVoiceRecording,
+                                onStopAndSendVoiceRecord = { careViewModel.stopAndSendVoiceRecording("PATIENT", false) },
+                                onStartLiveIntercom = { careViewModel.startLiveIntercom("PATIENT") },
+                                onStopLiveIntercom = { careViewModel.stopLiveIntercom("PATIENT") },
+                                onSendTextMessage = { text -> careViewModel.sendTextMessage(text, "PATIENT") },
+                                onSendImageMessage = { base64, caption -> careViewModel.sendImageMessage(base64, caption, "PATIENT") },
+                                onPlayMessageAudio = careViewModel::playMessageAudio,
+                                onPlayFloatingVoice = { uiState.activeFloatingVoiceMessage?.let { careViewModel.playMessageAudio(it) } },
+                                onStopFloatingVoice = careViewModel::stopPlayingAudio,
+                                onDismissFloatingVoice = careViewModel::dismissFloatingVoiceMessage,
+                                onAcknowledgeMedicine = careViewModel::acknowledgeMedicine,
+                                onDismissReminderCard = { careViewModel.dismissReminderCard(uiState.targetDevice?.deviceId ?: "") },
+                                onToggleVoiceCommand = careViewModel::toggleVoiceCommand,
+                                onOpenSettings = { showTargetSettingsScreen = true }
+                            )
+                        }
+                    } else {
+                        TargetPairingScreen(
+                            device = uiState.targetDevice,
+                            secondsRemaining = uiState.targetCodeSecondsRemaining,
+                            isLoading = uiState.isTargetLoading,
+                            errorMessage = uiState.targetErrorMessage,
+                            onRegenerateCode = careViewModel::regenerateTargetCode,
+                            onModeChange = careViewModel::setTargetModeLocally,
+                            onBackToRoles = {
+                                if (isPaired) {
+                                    showTargetSettingsScreen = false
+                                } else {
+                                    careViewModel.resetRole()
+                                }
+                            }
+                        )
+                    }
+                }
+
+                AppRole.MONITOR -> {
+                    BackHandler {
+                        if (uiState.session.isAuthenticated) {
+                            careViewModel.signOut()
+                        } else {
+                            careViewModel.resetRole()
+                        }
+                    }
+
+                    if (!uiState.session.isAuthenticated) {
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        AuthScreen(
+                            isLoading = uiState.isAuthLoading,
+                            errorMessage = uiState.authErrorMessage,
+                            onSignIn = careViewModel::signIn,
+                            onSignUp = careViewModel::signUp,
+                            onSignInWithGoogle = { careViewModel.signInWithGoogle(context) },
+                            onBackToRoles = careViewModel::resetRole
+                        )
+                    } else {
+                        MonitorDashboardScreen(
+                            currentLanguage = uiState.language,
+                            devices = uiState.monitoredDevices,
+                            selectedDeviceId = uiState.selectedMonitorDeviceId,
+                            activeTab = uiState.activeMonitorTab,
+                            messages = uiState.messages,
+                            medicines = uiState.medicines,
+                            careTeam = uiState.careTeam,
+                            logs = uiState.logs,
+                            isRecordingVoice = uiState.isRecordingVoice,
+                            isPlayingVoice = uiState.isPlayingVoice,
+                            voiceRecordingSeconds = uiState.voiceRecordingSeconds,
+                            activeAlertText = uiState.activeAlertText,
+                            showPairDialog = uiState.showPairDialog,
+                            isPairingLoading = uiState.isPairingLoading,
+                            pairingErrorMessage = uiState.pairingErrorMessage,
+                            pairingSuccessMessage = uiState.pairingSuccessMessage,
+                            showDeleteConfirmDialog = uiState.showDeleteConfirmDialog,
+                            showAddMedicineDialog = uiState.showAddMedicineDialog,
+                            showAddMemberDialog = uiState.showAddMemberDialog,
+                            onTabSelected = careViewModel::setMonitorTab,
+                            onSelectDevice = careViewModel::selectMonitorDevice,
+                            onLanguageChange = careViewModel::setLanguage,
+                            onOpenPairDialog = { careViewModel.showPairDialog(true) },
+                            onDismissPairDialog = { careViewModel.showPairDialog(false) },
+                            onConfirmPair = careViewModel::pairTargetDevice,
+                            onSwitchMode = careViewModel::switchDeviceCareMode,
+                            onUnlinkDevice = careViewModel::unlinkDevice,
+                            onSendTextMessage = { text, _ -> careViewModel.sendTextMessage(text, "CAREGIVER") },
+                            onSendImageMessage = { base64, caption -> careViewModel.sendImageMessage(base64, caption, "CAREGIVER") },
+                            onStartVoiceRecord = careViewModel::startVoiceRecording,
+                            onStopVoiceRecord = { isAuto -> careViewModel.stopAndSendVoiceRecording("CAREGIVER", isAuto) },
+                            onStartLiveIntercom = { careViewModel.startLiveIntercom("CAREGIVER") },
+                            onStopLiveIntercom = { careViewModel.stopLiveIntercom("CAREGIVER") },
+                            isLiveIntercomActive = uiState.isLiveIntercomActive,
+                            onPlayAudioMessage = careViewModel::playMessageAudio,
+                            floatingVoiceMessage = uiState.activeFloatingVoiceMessage,
+                            onPlayFloatingVoice = { uiState.activeFloatingVoiceMessage?.let { careViewModel.playMessageAudio(it) } },
+                            onStopFloatingVoice = careViewModel::stopPlayingAudio,
+                            onDismissFloatingVoice = careViewModel::dismissFloatingVoiceMessage,
+                            showEditNameDialog = uiState.showEditNameDialog,
+                            onOpenEditNameDialog = { careViewModel.showEditNameDialog(true) },
+                            onSavePatientName = careViewModel::updatePatientDisplayName,
+                            onDismissEditNameDialog = { careViewModel.showEditNameDialog(false) },
+                            showSendReminderDialog = uiState.showSendReminderDialog,
+                            onOpenSendReminderDialog = { careViewModel.showSendReminderDialog(true) },
+                            onSendReminderCard = careViewModel::sendReminderCard,
+                            onDismissSendReminderDialog = { careViewModel.showSendReminderDialog(false) },
+                            onResolveActiveRequest = careViewModel::resolveActiveRequest,
+                            onDismissCompletionAlert = careViewModel::dismissCompletionAlert,
+                            onOpenAddMedicine = careViewModel::showAddMedicineDialog,
+                            onSaveMedicine = careViewModel::addMedicineSchedule,
+                            onOpenAddMember = careViewModel::showAddMemberDialog,
+                            onSaveMember = careViewModel::addCareTeamMember,
+                            onRemoveMember = careViewModel::removeCareTeamMember,
+                            onShowDeleteConfirmDialog = careViewModel::showDeleteConfirmDialog,
+                            onConfirmDeleteAllData = careViewModel::confirmDeleteAllData,
+                            onDismissAlert = careViewModel::dismissAlert,
+                            onSignOut = careViewModel::signOut,
+                            onResetRole = careViewModel::resetRole
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

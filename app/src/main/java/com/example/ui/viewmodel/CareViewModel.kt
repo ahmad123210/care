@@ -1,0 +1,1044 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.model.AppLanguage
+import com.example.data.model.AppRole
+import com.example.data.model.CareActiveRequest
+import com.example.data.model.CareDevice
+import com.example.data.model.CareLogEntry
+import com.example.data.model.CareMessage
+import com.example.data.model.CareMode
+import com.example.data.model.CareReminderCard
+import com.example.data.model.CaregiverMember
+import com.example.data.model.CaregiverRole
+import com.example.data.model.MedicineSchedule
+import com.example.data.model.QuickRequestType
+import com.example.data.model.UserSession
+import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.repository.AuthRepository
+import com.example.data.repository.CareLocalRepository
+import com.example.data.repository.DeviceRepository
+import com.example.util.AudioMessageManager
+import com.example.util.NumberUtils
+import com.example.util.SensorMonitorManager
+import com.example.util.SpeechRecognitionHelper
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+data class CareUiState(
+    val currentRole: AppRole? = null,
+    val language: AppLanguage = AppLanguage.ARABIC,
+    val session: UserSession = UserSession(),
+    val isAuthLoading: Boolean = false,
+    val authErrorMessage: String? = null,
+
+    // Target Device State
+    val targetDeviceId: String = "",
+    val targetDevice: CareDevice? = null,
+    val isTargetPaired: Boolean = false,
+    val targetCodeSecondsRemaining: Int = 0,
+    val isTargetLoading: Boolean = false,
+    val targetErrorMessage: String? = null,
+
+    // Monitor State
+    val monitoredDevices: List<CareDevice> = emptyList(),
+    val selectedMonitorDeviceId: String = "",
+    val isPairingLoading: Boolean = false,
+    val pairingErrorMessage: String? = null,
+    val pairingSuccessMessage: String? = null,
+    val showPairDialog: Boolean = false,
+    val showDeleteConfirmDialog: Boolean = false,
+
+    // Active Monitor Tab (0: Devices, 1: Messages/Requests, 2: Medicines, 3: Care Team, 4: Logs)
+    val activeMonitorTab: Int = 0,
+
+    // Messages & Quick Requests
+    val messages: List<CareMessage> = emptyList(),
+    val isRecordingVoice: Boolean = false,
+    val isPlayingVoice: Boolean = false,
+    val isLiveIntercomActive: Boolean = false,
+    val voiceRecordingSeconds: Int = 0,
+
+    // Medicines & Daily Routine
+    val medicines: List<MedicineSchedule> = emptyList(),
+    val showAddMedicineDialog: Boolean = false,
+
+    // Care Team & Roles
+    val careTeam: List<CaregiverMember> = emptyList(),
+    val showAddMemberDialog: Boolean = false,
+
+    // Event Logs & Timeline
+    val logs: List<CareLogEntry> = emptyList(),
+
+    // Voice Commands
+    val isVoiceCommandActive: Boolean = false,
+
+    // Live Alert Banner (when noise > threshold or fall detected)
+    val activeAlertText: String? = null,
+
+    // Completion notification (when patient takes medicine / finishes routine)
+    val activeCompletionNotification: String? = null,
+
+    // Floating Voice Player Overlay (Play/Stop widget)
+    val activeFloatingVoiceMessage: CareMessage? = null,
+
+    // Dialogs for patient customization and reminders
+    val showEditNameDialog: Boolean = false,
+    val showSendReminderDialog: Boolean = false
+)
+
+/**
+ * Production CareViewModel with full session persistence, auto-login,
+ * bidirectional WhatsApp chat sync, and live push-to-talk intercom.
+ */
+class CareViewModel(application: Application) : AndroidViewModel(application) {
+
+    val userPrefs = UserPreferencesRepository(application)
+    private val authRepo = AuthRepository()
+    private val deviceRepo = DeviceRepository()
+    private val localRepo = CareLocalRepository(application)
+    private val sensorMonitorManager = SensorMonitorManager(application)
+    private val audioManager = AudioMessageManager(application)
+
+    private var speechHelper: SpeechRecognitionHelper? = null
+
+    // Restore persistent session and role immediately
+    private val savedSession = userPrefs.getStoredAuthSession()
+    private val savedRole = userPrefs.getStoredRole()
+    private val savedIsTargetPaired = userPrefs.isTargetPaired()
+    private val savedPatientName = userPrefs.getPatientName()
+    private val savedSelectedDev = userPrefs.getLastSelectedMonitorDeviceId()
+
+    private val _uiState = MutableStateFlow(
+        CareUiState(
+            currentRole = savedRole,
+            language = userPrefs.languageFlow.value,
+            targetDeviceId = userPrefs.targetDeviceId.value,
+            targetDevice = CareDevice(
+                deviceId = userPrefs.targetDeviceId.value,
+                mode = userPrefs.currentMode.value,
+                patientDisplayName = savedPatientName,
+                name = savedPatientName.ifBlank { if (userPrefs.currentMode.value == CareMode.CHILD) "الطفل" else "المريض" },
+                isMonitoringActive = true
+            ),
+            session = if (savedSession.isAuthenticated) savedSession else authRepo.sessionState.value,
+            isTargetPaired = savedIsTargetPaired,
+            selectedMonitorDeviceId = savedSelectedDev
+        )
+    )
+    val uiState: StateFlow<CareUiState> = _uiState.asStateFlow()
+
+    private var targetCountdownJob: Job? = null
+    private var observeDevicesJob: Job? = null
+    private var observeTargetJob: Job? = null
+    private var telemetryCollectionJob: Job? = null
+    private var observeMessagesJob: Job? = null
+    private var observeMedicinesJob: Job? = null
+    private var observeLogsJob: Job? = null
+    private var voiceTimerJob: Job? = null
+    private var lastPlayedIntercomTimestamp = System.currentTimeMillis()
+
+    init {
+        // Collect Language
+        viewModelScope.launch {
+            userPrefs.languageFlow.collectLatest { lang ->
+                _uiState.value = _uiState.value.copy(language = lang)
+            }
+        }
+
+        // Collect Role
+        viewModelScope.launch {
+            userPrefs.roleFlow.collectLatest { role ->
+                _uiState.value = _uiState.value.copy(currentRole = role)
+                when (role) {
+                    AppRole.TARGET -> {
+                        initTargetDevice()
+                        startObservingDeviceData(userPrefs.targetDeviceId.value)
+                    }
+                    AppRole.MONITOR -> {
+                        val currentSession = _uiState.value.session
+                        if (currentSession.isAuthenticated) {
+                            startObservingMonitoredDevices(currentSession.userId)
+                        }
+                    }
+                    null -> {
+                        sensorMonitorManager.stopMonitoring()
+                    }
+                }
+            }
+        }
+
+        // Collect Auth Session
+        viewModelScope.launch {
+            authRepo.sessionState.collectLatest { session ->
+                if (session.isAuthenticated) {
+                    userPrefs.saveAuthSession(session)
+                    _uiState.value = _uiState.value.copy(session = session)
+                    if (_uiState.value.currentRole == AppRole.MONITOR) {
+                        startObservingMonitoredDevices(session.userId)
+                    }
+                }
+            }
+        }
+
+        // Resume initial monitoring if already signed in or target role selected
+        if (savedRole == AppRole.TARGET) {
+            initTargetDevice()
+            startObservingDeviceData(userPrefs.targetDeviceId.value)
+        } else if (savedRole == AppRole.MONITOR && savedSession.isAuthenticated) {
+            startObservingMonitoredDevices(savedSession.userId)
+        }
+
+        // Setup Speech Recognition Helper
+        speechHelper = SpeechRecognitionHelper(application) { recognizedRequest ->
+            sendQuickRequest(recognizedRequest)
+        }
+    }
+
+    private fun startObservingDeviceData(devId: String) {
+        if (devId.isBlank()) return
+
+        // 1. Observe real-time Cloud Firestore messages
+        observeMessagesJob?.cancel()
+        observeMessagesJob = viewModelScope.launch {
+            try {
+                deviceRepo.observeMessages(devId).collectLatest { msgs ->
+                    val prevLatest = _uiState.value.messages.firstOrNull()
+                    _uiState.value = _uiState.value.copy(messages = msgs)
+                    // Cache into local Room
+                    try {
+                        msgs.forEach { localRepo.saveMessage(it) }
+                    } catch (e: Exception) {
+                        android.util.Log.e("CareViewModel", "Error caching messages", e)
+                    }
+
+                    // Check for incoming voice note from the other party to show floating player
+                    val newLatest = msgs.firstOrNull()
+                    if (newLatest != null && newLatest.id != prevLatest?.id && !newLatest.audioBase64.isNullOrBlank()) {
+                        _uiState.value = _uiState.value.copy(activeFloatingVoiceMessage = newLatest)
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("CareViewModel", "Error in observeMessages", e)
+            }
+        }
+
+        // 2. Observe medicines
+        observeMedicinesJob?.cancel()
+        observeMedicinesJob = viewModelScope.launch {
+            try {
+                localRepo.getMedicines(devId).collectLatest { meds ->
+                    _uiState.value = _uiState.value.copy(medicines = meds)
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("CareViewModel", "Error in getMedicines", e)
+            }
+        }
+
+        // 3. Observe event logs in real-time from Cloud Firestore
+        observeLogsJob?.cancel()
+        observeLogsJob = viewModelScope.launch {
+            try {
+                deviceRepo.observeLogs(devId).collectLatest { cloudLogs ->
+                    // Cache to local Room and update UI
+                    try {
+                        cloudLogs.forEach { localRepo.logEvent(it) }
+                    } catch (e: Exception) {
+                        android.util.Log.e("CareViewModel", "Error caching logs", e)
+                    }
+                    _uiState.value = _uiState.value.copy(logs = cloudLogs)
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("CareViewModel", "Error in observeLogs", e)
+            }
+        }
+    }
+
+    fun setLanguage(language: AppLanguage) {
+        userPrefs.setLanguage(language)
+    }
+
+    fun selectRole(role: AppRole) {
+        userPrefs.setRole(role)
+    }
+
+    fun resetRole() {
+        sensorMonitorManager.stopMonitoring()
+        userPrefs.clearRole()
+        userPrefs.setTargetPaired(false)
+        _uiState.value = _uiState.value.copy(currentRole = null, isTargetPaired = false)
+    }
+
+    fun setMonitorTab(tab: Int) {
+        _uiState.value = _uiState.value.copy(activeMonitorTab = tab)
+    }
+
+    fun selectMonitorDevice(deviceId: String) {
+        if (deviceId.isBlank()) return
+        userPrefs.setLastSelectedMonitorDeviceId(deviceId)
+        if (_uiState.value.selectedMonitorDeviceId == deviceId && observeMessagesJob?.isActive == true) {
+            return
+        }
+        _uiState.value = _uiState.value.copy(selectedMonitorDeviceId = deviceId)
+        startObservingDeviceData(deviceId)
+    }
+
+    // --- Caregiver Real Authentication (Email & Google) with Auto-Login ---
+
+    fun signIn(email: String, pass: String) {
+        if (email.isBlank() || pass.isBlank()) {
+            _uiState.value = _uiState.value.copy(authErrorMessage = "يرجى إدخال البريد الإلكتروني وكلمة المرور")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isAuthLoading = true, authErrorMessage = null)
+            val result = authRepo.signIn(email, pass)
+            result.onSuccess { session ->
+                userPrefs.saveAuthSession(session)
+                userPrefs.setRole(AppRole.MONITOR)
+                _uiState.value = _uiState.value.copy(
+                    isAuthLoading = false,
+                    authErrorMessage = null,
+                    session = session,
+                    currentRole = AppRole.MONITOR
+                )
+                startObservingMonitoredDevices(session.userId)
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isAuthLoading = false,
+                    authErrorMessage = err.localizedMessage ?: "فشل تسجيل الدخول."
+                )
+            }
+        }
+    }
+
+    fun signUp(email: String, pass: String, confirmPass: String) {
+        if (email.isBlank() || pass.isBlank()) {
+            _uiState.value = _uiState.value.copy(authErrorMessage = "يرجى ملء جميع الحقول")
+            return
+        }
+        if (pass != confirmPass) {
+            _uiState.value = _uiState.value.copy(authErrorMessage = "كلمتا المرور غير متطابقتين")
+            return
+        }
+        if (pass.length < 6) {
+            _uiState.value = _uiState.value.copy(authErrorMessage = "يجب أن تتكون كلمة المرور من 6 أحرف على الأقل")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isAuthLoading = true, authErrorMessage = null)
+            val result = authRepo.signUp(email, pass)
+            result.onSuccess { session ->
+                userPrefs.saveAuthSession(session)
+                userPrefs.setRole(AppRole.MONITOR)
+                _uiState.value = _uiState.value.copy(
+                    isAuthLoading = false,
+                    authErrorMessage = null,
+                    session = session,
+                    currentRole = AppRole.MONITOR
+                )
+                startObservingMonitoredDevices(session.userId)
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isAuthLoading = false,
+                    authErrorMessage = err.localizedMessage ?: "فشل إنشاء الحساب."
+                )
+            }
+        }
+    }
+
+    fun signInWithGoogle(context: Context) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isAuthLoading = true, authErrorMessage = null)
+            val result = authRepo.signInWithGoogle(context)
+            result.onSuccess { session ->
+                userPrefs.saveAuthSession(session)
+                userPrefs.setRole(AppRole.MONITOR)
+                _uiState.value = _uiState.value.copy(
+                    isAuthLoading = false,
+                    authErrorMessage = null,
+                    session = session,
+                    currentRole = AppRole.MONITOR
+                )
+                startObservingMonitoredDevices(session.userId)
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isAuthLoading = false,
+                    authErrorMessage = err.localizedMessage ?: "فشل تسجيل الدخول بحساب Google"
+                )
+            }
+        }
+    }
+
+    fun signOut() {
+        authRepo.signOut()
+        userPrefs.clearAuthSession()
+        userPrefs.clearRole()
+        _uiState.value = _uiState.value.copy(
+            session = UserSession(isAuthenticated = false),
+            monitoredDevices = emptyList(),
+            currentRole = null
+        )
+    }
+
+    // --- Target Device Actions & Sensor Monitoring ---
+
+    fun initTargetDevice() {
+        val deviceId = userPrefs.targetDeviceId.value
+        val mode = userPrefs.currentMode.value
+
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isTargetLoading = true, targetErrorMessage = null)
+            val result = deviceRepo.registerTargetDevice(deviceId, mode)
+
+            result.onSuccess { dev ->
+                val isPaired = dev.pairedMonitorIds.isNotEmpty() || userPrefs.isTargetPaired()
+                if (isPaired) {
+                    userPrefs.setTargetPaired(true)
+                }
+                _uiState.value = _uiState.value.copy(
+                    targetDevice = dev,
+                    isTargetPaired = isPaired,
+                    isTargetLoading = false,
+                    targetErrorMessage = null
+                )
+                startTargetCountdown(dev.pairingCodeExpiresAt)
+                startRealSensorMonitoring(deviceId)
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isTargetLoading = false,
+                    targetErrorMessage = err.localizedMessage ?: "فشل تسجيل جهاز الهدف في Firebase"
+                )
+            }
+
+            observeTargetJob?.cancel()
+            observeTargetJob = launch {
+                deviceRepo.observeTargetDevice(deviceId).collectLatest { updated ->
+                    if (updated != null) {
+                        val isPaired = updated.pairedMonitorIds.isNotEmpty() || userPrefs.isTargetPaired()
+                        if (isPaired) {
+                            userPrefs.setTargetPaired(true)
+                        }
+                        _uiState.value = _uiState.value.copy(
+                            targetDevice = updated,
+                            isTargetPaired = isPaired
+                        )
+
+                        // Check for incoming Live Intercom audio from Caregiver
+                        val audio = updated.liveIntercomAudio
+                        val sender = updated.liveIntercomSender
+                        val ts = updated.liveIntercomTimestamp
+                        if (!audio.isNullOrBlank() && sender == "CAREGIVER" && ts > lastPlayedIntercomTimestamp) {
+                            lastPlayedIntercomTimestamp = ts
+                            audioManager.playVoiceMessage(audio)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startRealSensorMonitoring(deviceId: String) {
+        sensorMonitorManager.startMonitoring()
+        telemetryCollectionJob?.cancel()
+        telemetryCollectionJob = viewModelScope.launch {
+            sensorMonitorManager.telemetry.collectLatest { tel ->
+                deviceRepo.updateDeviceTelemetry(
+                    deviceId = deviceId,
+                    currentDb = tel.currentDb,
+                    movementStatus = tel.movementStatus,
+                    isFallDetected = tel.isFallDetected,
+                    batteryPct = tel.batteryPct,
+                    isCharging = tel.isCharging,
+                    latitude = tel.latitude,
+                    longitude = tel.longitude
+                )
+
+                if (tel.isFallDetected) {
+                    val fallLog = CareLogEntry(
+                        deviceId = deviceId,
+                        eventType = "FALL",
+                        title = "رصد سقوط مفاجئ!",
+                        details = "تم رصد حركة سقوط مفاجئة للجهاز",
+                        timestamp = System.currentTimeMillis()
+                    )
+                    deviceRepo.publishLogEntry(fallLog)
+                    localRepo.logEvent(fallLog)
+                } else if (tel.currentDb > 65) {
+                    val soundLog = CareLogEntry(
+                        deviceId = deviceId,
+                        eventType = "SOUND",
+                        title = "ارتفاع ملحوظ في مستوى الصوت",
+                        details = "مستوى الضوضاء بلغ ${tel.currentDb} dB",
+                        timestamp = System.currentTimeMillis()
+                    )
+                    deviceRepo.publishLogEntry(soundLog)
+                    localRepo.logEvent(soundLog)
+                }
+            }
+        }
+    }
+
+    fun regenerateTargetCode() {
+        initTargetDevice()
+    }
+
+    fun setTargetModeLocally(mode: CareMode) {
+        userPrefs.setCareMode(mode)
+        val devId = userPrefs.targetDeviceId.value
+        viewModelScope.launch {
+            deviceRepo.switchCareMode(devId, mode)
+        }
+    }
+
+    private fun startTargetCountdown(expiresAt: Long) {
+        targetCountdownJob?.cancel()
+        targetCountdownJob = viewModelScope.launch {
+            while (true) {
+                val remainingMs = expiresAt - System.currentTimeMillis()
+                val seconds = (remainingMs / 1000L).coerceAtLeast(0L).toInt()
+                _uiState.value = _uiState.value.copy(targetCodeSecondsRemaining = seconds)
+                if (seconds <= 0) break
+                delay(1000L)
+            }
+        }
+    }
+
+    // --- Quick Requests & Patient Communication ---
+
+    fun sendQuickRequest(request: QuickRequestType) {
+        val devId = userPrefs.targetDeviceId.value
+        viewModelScope.launch {
+            audioManager.speakAloud(request.spokenPhraseAr)
+
+            val activeReq = CareActiveRequest(
+                type = request.name,
+                title = request.titleAr,
+                emoji = request.iconEmoji,
+                details = request.spokenPhraseAr,
+                timestamp = System.currentTimeMillis(),
+                isResolved = false
+            )
+            deviceRepo.publishActiveRequest(devId, activeReq)
+
+            val msg = CareMessage(
+                id = "req_${System.currentTimeMillis()}",
+                deviceId = devId,
+                senderId = devId,
+                senderName = _uiState.value.targetDevice?.name ?: "جهاز المريض",
+                senderRole = "PATIENT",
+                text = "${request.iconEmoji} طلب: ${request.titleAr}",
+                timestamp = System.currentTimeMillis()
+            )
+            deviceRepo.sendMessage(msg)
+            localRepo.saveMessage(msg)
+
+            val log = CareLogEntry(
+                id = "log_${System.currentTimeMillis()}",
+                deviceId = devId,
+                eventType = "REQUEST",
+                title = "طلب مساعدة: ${request.titleAr}",
+                details = request.spokenPhraseAr,
+                timestamp = System.currentTimeMillis()
+            )
+            localRepo.logEvent(log)
+        }
+    }
+
+    fun resolveActiveRequest(deviceId: String) {
+        viewModelScope.launch {
+            deviceRepo.resolveActiveRequest(deviceId)
+        }
+    }
+
+    // --- Live Walkie-Talkie / Intercom (تحدث مباشر بين الطرفين) ---
+
+    fun startLiveIntercom(senderRole: String) {
+        val result = audioManager.startVoiceRecording()
+        if (result.isSuccess) {
+            _uiState.value = _uiState.value.copy(isLiveIntercomActive = true)
+        }
+    }
+
+    fun stopLiveIntercom(senderRole: String) {
+        val result = audioManager.stopVoiceRecording()
+        _uiState.value = _uiState.value.copy(isLiveIntercomActive = false)
+
+        result.onSuccess { (base64, durationSecs) ->
+            val devId = if (senderRole == "PATIENT") {
+                userPrefs.targetDeviceId.value
+            } else {
+                _uiState.value.selectedMonitorDeviceId.ifBlank {
+                    _uiState.value.monitoredDevices.firstOrNull()?.deviceId ?: ""
+                }
+            }
+
+            viewModelScope.launch {
+                deviceRepo.sendLiveIntercomAudio(devId, senderRole, base64)
+
+                val msg = CareMessage(
+                    id = "intercom_${System.currentTimeMillis()}",
+                    deviceId = devId,
+                    senderId = _uiState.value.session.userId.ifBlank { devId },
+                    senderName = if (senderRole == "PATIENT") "المريض (تحدث مباشر)" else "الراعي (تحدث مباشر)",
+                    senderRole = senderRole,
+                    text = "محادثة صوتية مباشرة ($durationSecs ثانية)",
+                    audioBase64 = base64,
+                    audioDurationSeconds = durationSecs,
+                    isAutoPlay = false,
+                    timestamp = System.currentTimeMillis()
+                )
+                deviceRepo.sendMessage(msg)
+                localRepo.saveMessage(msg)
+            }
+        }
+    }
+
+    // --- Voice Recording & Messages (زر التحدث السريع) ---
+
+    fun startVoiceRecording() {
+        val result = audioManager.startVoiceRecording()
+        if (result.isSuccess) {
+            _uiState.value = _uiState.value.copy(isRecordingVoice = true, voiceRecordingSeconds = 0)
+            voiceTimerJob?.cancel()
+            voiceTimerJob = viewModelScope.launch {
+                while (true) {
+                    delay(1000L)
+                    _uiState.value = _uiState.value.copy(voiceRecordingSeconds = _uiState.value.voiceRecordingSeconds + 1)
+                }
+            }
+        }
+    }
+
+    fun stopAndSendVoiceRecording(senderRole: String = "PATIENT", isAutoPlay: Boolean = false) {
+        voiceTimerJob?.cancel()
+        val result = audioManager.stopVoiceRecording()
+        _uiState.value = _uiState.value.copy(isRecordingVoice = false, voiceRecordingSeconds = 0)
+
+        result.onSuccess { (base64, durationSecs) ->
+            val devId = if (senderRole == "PATIENT") {
+                userPrefs.targetDeviceId.value
+            } else {
+                _uiState.value.selectedMonitorDeviceId.ifBlank {
+                    _uiState.value.monitoredDevices.firstOrNull()?.deviceId ?: ""
+                }
+            }
+
+            viewModelScope.launch {
+                val msg = CareMessage(
+                    id = "voice_${System.currentTimeMillis()}",
+                    deviceId = devId,
+                    senderId = _uiState.value.session.userId.ifBlank { devId },
+                    senderName = if (senderRole == "PATIENT") "المريض / الطفل" else (_uiState.value.session.email.ifBlank { "الراعي" }),
+                    senderRole = senderRole,
+                    text = "رسالة صوتية ($durationSecs ثانية)",
+                    audioBase64 = base64,
+                    audioDurationSeconds = durationSecs,
+                    isAutoPlay = false,
+                    timestamp = System.currentTimeMillis()
+                )
+                deviceRepo.sendMessage(msg)
+                localRepo.saveMessage(msg)
+
+                // Show floating voice player widget
+                _uiState.value = _uiState.value.copy(activeFloatingVoiceMessage = msg)
+
+                val log = CareLogEntry(
+                    id = "log_${System.currentTimeMillis()}",
+                    deviceId = devId,
+                    eventType = "VOICE",
+                    title = "رسالة صوتية جديدة",
+                    details = "تسجيل مدته $durationSecs ثانية",
+                    timestamp = System.currentTimeMillis()
+                )
+                deviceRepo.publishLogEntry(log)
+                localRepo.logEvent(log)
+            }
+        }
+    }
+
+    fun sendTextMessage(text: String, senderRole: String) {
+        if (text.isBlank()) return
+        val devId = if (senderRole == "PATIENT") {
+            userPrefs.targetDeviceId.value
+        } else {
+            _uiState.value.selectedMonitorDeviceId.ifBlank {
+                _uiState.value.monitoredDevices.firstOrNull()?.deviceId ?: return
+            }
+        }
+
+        viewModelScope.launch {
+            val msg = CareMessage(
+                id = "msg_${System.currentTimeMillis()}",
+                deviceId = devId,
+                senderId = if (senderRole == "PATIENT") devId else _uiState.value.session.userId,
+                senderName = if (senderRole == "PATIENT") "المريض / الطفل" else (_uiState.value.session.email.ifBlank { "الراعي" }),
+                senderRole = senderRole,
+                text = text,
+                isAutoPlay = false,
+                timestamp = System.currentTimeMillis()
+            )
+            deviceRepo.sendMessage(msg)
+            localRepo.saveMessage(msg)
+        }
+    }
+
+    fun sendImageMessage(base64Image: String, caption: String, senderRole: String) {
+        if (base64Image.isBlank()) return
+        val devId = if (senderRole == "PATIENT") {
+            userPrefs.targetDeviceId.value
+        } else {
+            _uiState.value.selectedMonitorDeviceId.ifBlank {
+                _uiState.value.monitoredDevices.firstOrNull()?.deviceId ?: return
+            }
+        }
+
+        viewModelScope.launch {
+            val msg = CareMessage(
+                id = "img_${System.currentTimeMillis()}",
+                deviceId = devId,
+                senderId = if (senderRole == "PATIENT") devId else _uiState.value.session.userId,
+                senderName = if (senderRole == "PATIENT") "المريض / الطفل" else (_uiState.value.session.email.ifBlank { "الراعي" }),
+                senderRole = senderRole,
+                text = caption.ifBlank { "صورة مشاركة 📷" },
+                imageBase64 = base64Image,
+                isAutoPlay = false,
+                timestamp = System.currentTimeMillis()
+            )
+            deviceRepo.sendMessage(msg)
+            localRepo.saveMessage(msg)
+
+            val log = CareLogEntry(
+                id = "log_${System.currentTimeMillis()}",
+                deviceId = devId,
+                eventType = "IMAGE",
+                title = "مشاركة صورة في الدردشة",
+                details = caption.ifBlank { "تم إرسال صورة جديدة" },
+                timestamp = System.currentTimeMillis()
+            )
+            deviceRepo.publishLogEntry(log)
+            localRepo.logEvent(log)
+        }
+    }
+
+    fun playMessageAudio(message: CareMessage) {
+        val base64 = message.audioBase64 ?: return
+        _uiState.value = _uiState.value.copy(
+            isPlayingVoice = true,
+            activeFloatingVoiceMessage = message
+        )
+        audioManager.playVoiceMessage(base64) {
+            _uiState.value = _uiState.value.copy(isPlayingVoice = false)
+        }
+    }
+
+    fun stopPlayingAudio() {
+        audioManager.stopPlaying()
+        _uiState.value = _uiState.value.copy(isPlayingVoice = false)
+    }
+
+    fun dismissFloatingVoiceMessage() {
+        audioManager.stopPlaying()
+        _uiState.value = _uiState.value.copy(
+            isPlayingVoice = false,
+            activeFloatingVoiceMessage = null
+        )
+    }
+
+    fun updatePatientDisplayName(newName: String) {
+        if (newName.isBlank()) return
+        val devId = _uiState.value.selectedMonitorDeviceId.ifBlank {
+            _uiState.value.monitoredDevices.firstOrNull()?.deviceId ?: userPrefs.targetDeviceId.value
+        }
+        userPrefs.setPatientName(newName)
+
+        viewModelScope.launch {
+            deviceRepo.updatePatientDisplayName(devId, newName)
+            _uiState.value = _uiState.value.copy(
+                showEditNameDialog = false,
+                targetDevice = _uiState.value.targetDevice?.copy(patientDisplayName = newName)
+            )
+        }
+    }
+
+    fun showEditNameDialog(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showEditNameDialog = show)
+    }
+
+    fun sendReminderCard(title: String, message: String, emoji: String) {
+        if (title.isBlank()) return
+        val devId = _uiState.value.selectedMonitorDeviceId.ifBlank {
+            _uiState.value.monitoredDevices.firstOrNull()?.deviceId ?: return
+        }
+
+        viewModelScope.launch {
+            val card = CareReminderCard(
+                id = "rem_${System.currentTimeMillis()}",
+                title = title,
+                message = message,
+                emoji = emoji,
+                timestamp = System.currentTimeMillis()
+            )
+            deviceRepo.sendReminderCard(devId, card)
+            _uiState.value = _uiState.value.copy(showSendReminderDialog = false)
+
+            // Also post to WhatsApp chat
+            val chatMsg = CareMessage(
+                id = "rem_msg_${System.currentTimeMillis()}",
+                deviceId = devId,
+                senderId = _uiState.value.session.userId,
+                senderName = "الراعي (بطاقة تذكير)",
+                senderRole = "CAREGIVER",
+                text = "$emoji بطاقة تذكير: $title - $message",
+                timestamp = System.currentTimeMillis()
+            )
+            deviceRepo.sendMessage(chatMsg)
+            localRepo.saveMessage(chatMsg)
+        }
+    }
+
+    fun dismissReminderCard(deviceId: String) {
+        viewModelScope.launch {
+            deviceRepo.dismissReminderCard(deviceId)
+        }
+    }
+
+    fun showSendReminderDialog(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showSendReminderDialog = show)
+    }
+
+    // --- Medicines & Routine Scheduling ---
+
+    fun showAddMedicineDialog(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showAddMedicineDialog = show)
+    }
+
+    fun addMedicineSchedule(name: String, dosage: String, hour: Int, minute: Int, isAutoSpeech: Boolean) {
+        if (name.isBlank()) return
+        val devId = _uiState.value.selectedMonitorDeviceId.ifBlank {
+            _uiState.value.monitoredDevices.firstOrNull()?.deviceId ?: userPrefs.targetDeviceId.value
+        }
+
+        viewModelScope.launch {
+            val med = MedicineSchedule(
+                deviceId = devId,
+                name = name,
+                dosage = dosage,
+                timeHour = hour,
+                timeMinute = minute,
+                isAutoSpeech = isAutoSpeech
+            )
+            localRepo.saveMedicine(med)
+            _uiState.value = _uiState.value.copy(showAddMedicineDialog = false)
+
+            val log = CareLogEntry(
+                id = "log_${System.currentTimeMillis()}",
+                deviceId = devId,
+                eventType = "MEDICINE",
+                title = "إضافة موعد دواء: $name",
+                details = "الجرعة: $dosage في الساعة ${med.formattedTime}",
+                timestamp = System.currentTimeMillis()
+            )
+            localRepo.logEvent(log)
+        }
+    }
+
+    fun acknowledgeMedicine(medicine: MedicineSchedule) {
+        viewModelScope.launch {
+            localRepo.markMedicineTaken(medicine.id, true)
+            audioManager.speakAloud("شكراً لك، تم تسجيل أخذ دواء ${medicine.name}")
+            deviceRepo.notifyCompletion(medicine.deviceId, "تناول دواء ${medicine.name}")
+        }
+    }
+
+    fun dismissCompletionAlert(deviceId: String) {
+        viewModelScope.launch {
+            try {
+                DeviceRepository.sharedDeviceRegistry.value[deviceId]?.let { dev ->
+                    val updated = dev.copy(latestCompletionAlert = null)
+                    val m = DeviceRepository.sharedDeviceRegistry.value.toMutableMap()
+                    m[deviceId] = updated
+                    DeviceRepository.sharedDeviceRegistry.value = m
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    // --- Care Team & Role Delegation ---
+
+    fun showAddMemberDialog(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showAddMemberDialog = show)
+    }
+
+    fun addCareTeamMember(email: String, role: CaregiverRole, durationHours: Int) {
+        if (email.isBlank()) return
+        val expiresAt = if (durationHours > 0) System.currentTimeMillis() + (durationHours * 3600 * 1000L) else 0L
+
+        val member = CaregiverMember(
+            userId = "usr_${System.currentTimeMillis()}",
+            email = email,
+            role = role,
+            durationHours = durationHours,
+            expiresAt = expiresAt,
+            canEditMedicine = role != CaregiverRole.VISITOR,
+            canTakeSnapshot = role != CaregiverRole.VISITOR,
+            canChangeSettings = role == CaregiverRole.OWNER || role == CaregiverRole.NURSE
+        )
+
+        _uiState.value = _uiState.value.copy(
+            careTeam = _uiState.value.careTeam + member,
+            showAddMemberDialog = false
+        )
+    }
+
+    fun removeCareTeamMember(userId: String) {
+        _uiState.value = _uiState.value.copy(
+            careTeam = _uiState.value.careTeam.filterNot { it.userId == userId }
+        )
+    }
+
+    // --- Voice Command Toggle ---
+
+    fun toggleVoiceCommand() {
+        val newState = !_uiState.value.isVoiceCommandActive
+        _uiState.value = _uiState.value.copy(isVoiceCommandActive = newState)
+        if (newState) {
+            speechHelper?.startListening()
+            audioManager.speakAloud("الأوامر الصوتية مفعّلة")
+        } else {
+            speechHelper?.stopListening()
+        }
+    }
+
+    // --- Monitor Actions ---
+
+    private fun startObservingMonitoredDevices(monitorId: String) {
+        observeDevicesJob?.cancel()
+        observeDevicesJob = viewModelScope.launch {
+            deviceRepo.observeMonitoredDevices(monitorId).collectLatest { list ->
+                _uiState.value = _uiState.value.copy(monitoredDevices = list)
+
+                if (_uiState.value.selectedMonitorDeviceId.isBlank() && list.isNotEmpty()) {
+                    selectMonitorDevice(list.first().deviceId)
+                }
+
+                // Check for active alerts (crying or fall)
+                val alertDevice = list.firstOrNull { it.isFallDetected || it.currentDb > it.soundThresholdDb }
+                if (alertDevice != null) {
+                    val alertText = if (alertDevice.isFallDetected) {
+                        "تنبيه عاجل: رصد سقوط مفاجئ في (${alertDevice.name})!"
+                    } else {
+                        "تنبيه: صوت بكاء أو ضوضاء مرتفعة (${alertDevice.currentDb} dB) في (${alertDevice.name})!"
+                    }
+                    _uiState.value = _uiState.value.copy(activeAlertText = alertText)
+                } else {
+                    _uiState.value = _uiState.value.copy(activeAlertText = null)
+                }
+
+                // Check for live intercom audio from Patient
+                val livePatientDev = list.firstOrNull {
+                    !it.liveIntercomAudio.isNullOrBlank() && it.liveIntercomSender == "PATIENT" && it.liveIntercomTimestamp > lastPlayedIntercomTimestamp
+                }
+                if (livePatientDev != null) {
+                    lastPlayedIntercomTimestamp = livePatientDev.liveIntercomTimestamp
+                    audioManager.playVoiceMessage(livePatientDev.liveIntercomAudio!!)
+                }
+            }
+        }
+    }
+
+    fun showPairDialog(show: Boolean) {
+        _uiState.value = _uiState.value.copy(
+            showPairDialog = show,
+            pairingErrorMessage = null,
+            pairingSuccessMessage = null
+        )
+    }
+
+    fun pairTargetDevice(code: String, nickname: String) {
+        val cleanCode = NumberUtils.normalizeDigits(code)
+        if (cleanCode.length != 6) {
+            _uiState.value = _uiState.value.copy(pairingErrorMessage = "يجب أن يتكون الرمز من 6 أرقام")
+            return
+        }
+
+        val currentUserId = _uiState.value.session.userId
+        if (currentUserId.isBlank()) {
+            _uiState.value = _uiState.value.copy(pairingErrorMessage = "يرجى تسجيل الدخول أولاً لإتمام الاقتران السحابي")
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isPairingLoading = true, pairingErrorMessage = null)
+            val result = deviceRepo.pairWithCode(currentUserId, cleanCode, nickname)
+
+            result.onSuccess { dev ->
+                userPrefs.addPairedDeviceId(dev.deviceId)
+                _uiState.value = _uiState.value.copy(
+                    isPairingLoading = false,
+                    showPairDialog = false,
+                    pairingSuccessMessage = "تم ربط جهاز الرعاية بنجاح!"
+                )
+                selectMonitorDevice(dev.deviceId)
+            }.onFailure { err ->
+                _uiState.value = _uiState.value.copy(
+                    isPairingLoading = false,
+                    pairingErrorMessage = err.localizedMessage ?: "رمز الاقتران غير صحيح. تأكد من الرمز الظاهر على هاتف الهدف."
+                )
+            }
+        }
+    }
+
+    fun switchDeviceCareMode(deviceId: String, newMode: CareMode) {
+        viewModelScope.launch {
+            deviceRepo.switchCareMode(deviceId, newMode)
+        }
+    }
+
+    fun unlinkDevice(deviceId: String) {
+        val currentUserId = _uiState.value.session.userId
+        viewModelScope.launch {
+            userPrefs.removePairedDeviceId(deviceId)
+            deviceRepo.unlinkDevice(deviceId, currentUserId)
+        }
+    }
+
+    fun showDeleteConfirmDialog(show: Boolean) {
+        _uiState.value = _uiState.value.copy(showDeleteConfirmDialog = show)
+    }
+
+    fun confirmDeleteAllData() {
+        val currentUserId = _uiState.value.session.userId
+        viewModelScope.launch {
+            sensorMonitorManager.stopMonitoring()
+            deviceRepo.deleteAllUserData(currentUserId)
+            userPrefs.clearAll()
+            authRepo.signOut()
+            _uiState.value = CareUiState(
+                currentRole = null,
+                language = AppLanguage.ARABIC,
+                session = UserSession(isAuthenticated = false),
+                isTargetPaired = false
+            )
+        }
+    }
+
+    fun dismissAlert() {
+        _uiState.value = _uiState.value.copy(activeAlertText = null)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        sensorMonitorManager.stopMonitoring()
+        audioManager.cleanup()
+        speechHelper?.stopListening()
+    }
+}

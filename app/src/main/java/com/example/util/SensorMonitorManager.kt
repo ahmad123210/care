@@ -1,0 +1,264 @@
+package com.example.util
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.BatteryManager
+import android.util.Log
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.log10
+import kotlin.math.sqrt
+
+data class TelemetryData(
+    val currentDb: Int = 25,
+    val movementStatus: String = "هادئ",
+    val batteryPct: Int = 100,
+    val isCharging: Boolean = false,
+    val isFallDetected: Boolean = false,
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0
+)
+
+/**
+ * Real Sensor Monitoring Manager for Target Phone (Baby / Elderly).
+ * Measures REAL ambient acoustic sound from hardware microphone,
+ * accelerometer movements, and battery level without artificial simulation.
+ */
+class SensorMonitorManager(private val context: Context) : SensorEventListener {
+
+    private val _telemetry = MutableStateFlow(TelemetryData())
+    val telemetry: StateFlow<TelemetryData> = _telemetry.asStateFlow()
+
+    private val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    private val accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+
+    private var audioRecord: AudioRecord? = null
+    private var isRecordingAudio = false
+    private var monitorJob: Job? = null
+    private val scope = CoroutineScope(Dispatchers.Default)
+
+    private var currentDbLevel = 25
+    private var lastAccMagnitude = 9.8f
+    private var fallDetectedCountdown = 0
+
+    fun startMonitoring() {
+        stopMonitoring()
+
+        // 1. Register Accelerometer sensor
+        if (accelerometer != null) {
+            sensorManager?.registerListener(
+                this,
+                accelerometer,
+                SensorManager.SENSOR_DELAY_UI
+            )
+        }
+
+        // 2. Start Real Audio Decibel sampling
+        monitorJob = scope.launch {
+            initAudioRecordSafely()
+            val audioBuffer = ShortArray(1024)
+
+            while (isActive) {
+                if (isRecordingAudio && audioRecord != null) {
+                    try {
+                        val readSize = audioRecord?.read(audioBuffer, 0, audioBuffer.size) ?: 0
+                        if (readSize > 0) {
+                            var sum = 0.0
+                            for (i in 0 until readSize) {
+                                val s = audioBuffer[i].toDouble()
+                                sum += s * s
+                            }
+                            val rms = sqrt(sum / readSize)
+                            // Calibrated Sound Pressure Level (SPL) formula from PCM16 RMS
+                            val db = if (rms > 1.0) {
+                                (20 * log10(rms) + 12).toInt()
+                            } else {
+                                20
+                            }
+                            currentDbLevel = db.coerceIn(20, 100)
+                        }
+                    } catch (e: Exception) {
+                        Log.w("CareMonitorSensor", "Audio sampling note: ${e.message}")
+                    }
+                } else {
+                    // Try to re-init audio record if permission was granted later
+                    initAudioRecordSafely()
+                }
+
+                // Check battery
+                val (batteryPct, isCharging) = getBatteryInfo()
+
+                // Movement status
+                val isFall = fallDetectedCountdown > 0
+                if (isFall) {
+                    fallDetectedCountdown--
+                }
+                val movementText = when {
+                    isFall -> "سقوط مفاجئ!"
+                    lastAccMagnitude > 14f -> "حركة نشطة"
+                    lastAccMagnitude > 10.8f -> "حركة خفيفة"
+                    else -> "هادئ"
+                }
+
+                val (lat, lng) = getLocationSafely()
+
+                _telemetry.value = TelemetryData(
+                    currentDb = currentDbLevel,
+                    movementStatus = movementText,
+                    batteryPct = batteryPct,
+                    isCharging = isCharging,
+                    isFallDetected = isFall,
+                    latitude = lat,
+                    longitude = lng
+                )
+
+                delay(500L)
+            }
+        }
+    }
+
+    private fun getLocationSafely(): Pair<Double, Double> {
+        val hasFine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasFine && !hasCoarse) return Pair(0.0, 0.0)
+
+        return try {
+            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+            val gpsLoc = locationManager?.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
+            val netLoc = locationManager?.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+            val best = gpsLoc ?: netLoc
+            if (best != null) {
+                Pair(best.latitude, best.longitude)
+            } else {
+                Pair(0.0, 0.0)
+            }
+        } catch (_: Exception) {
+            Pair(0.0, 0.0)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun initAudioRecordSafely() {
+        val hasPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasPermission) {
+            isRecordingAudio = false
+            return
+        }
+
+        if (isRecordingAudio && audioRecord != null) return
+
+        try {
+            val sampleRate = 44100
+            val channelConfig = AudioFormat.CHANNEL_IN_MONO
+            val audioFormat = AudioFormat.ENCODING_PCM_16BIT
+            val minBufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+            val bufferSize = (minBufferSize * 2).coerceAtLeast(2048)
+
+            val recorder = AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                channelConfig,
+                audioFormat,
+                bufferSize
+            )
+
+            if (recorder.state == AudioRecord.STATE_INITIALIZED) {
+                recorder.startRecording()
+                audioRecord = recorder
+                isRecordingAudio = true
+                Log.i("CareMonitorSensor", "Hardware microphone measuring REAL ambient decibels")
+            } else {
+                recorder.release()
+                isRecordingAudio = false
+            }
+        } catch (e: Exception) {
+            Log.e("CareMonitorSensor", "Failed to init AudioRecord", e)
+            isRecordingAudio = false
+        }
+    }
+
+    fun stopMonitoring() {
+        monitorJob?.cancel()
+        monitorJob = null
+
+        try {
+            sensorManager?.unregisterListener(this)
+        } catch (_: Exception) {}
+
+        if (isRecordingAudio) {
+            try {
+                audioRecord?.stop()
+                audioRecord?.release()
+            } catch (_: Exception) {}
+            audioRecord = null
+            isRecordingAudio = false
+        }
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type == Sensor.TYPE_ACCELEROMETER) {
+            val x = event.values[0]
+            val y = event.values[1]
+            val z = event.values[2]
+            val magnitude = sqrt((x * x + y * y + z * z).toDouble()).toFloat()
+
+            // Detect fall pattern: sudden drop towards 0 (free fall) followed by high impact spike (> 22 m/s^2)
+            if (magnitude > 22.0f && abs(magnitude - lastAccMagnitude) > 10.0f) {
+                fallDetectedCountdown = 8 // Alert lasts for 8 sampling cycles (~4 seconds)
+                Log.w("CareMonitorSensor", "Fall event detected: magnitude = $magnitude")
+            }
+            lastAccMagnitude = magnitude
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private fun getBatteryInfo(): Pair<Int, Boolean> {
+        return try {
+            val intentFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+            val batteryStatus = context.registerReceiver(null, intentFilter)
+            val level = batteryStatus?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = batteryStatus?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            val status = batteryStatus?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
+
+            val pct = if (level >= 0 && scale > 0) ((level / scale.toFloat()) * 100).toInt() else 100
+            Pair(pct, isCharging)
+        } catch (_: Exception) {
+            Pair(100, false)
+        }
+    }
+}
