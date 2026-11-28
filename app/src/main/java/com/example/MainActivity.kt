@@ -36,6 +36,7 @@ import com.example.ui.screens.MonitorDashboardScreen
 import com.example.ui.screens.PatientInteractionScreen
 import com.example.ui.screens.RoleSelectionScreen
 import com.example.ui.screens.TargetPairingScreen
+import com.example.ui.screens.TargetSettingsScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.CareViewModel
 
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
 fun CareAppRoot(careViewModel: CareViewModel) {
     val uiState by careViewModel.uiState.collectAsStateWithLifecycle()
     var showTargetSettingsScreen by remember { mutableStateOf(false) }
+    var showPairingFromSettings by remember { mutableStateOf(false) }
 
     val permissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -68,16 +70,20 @@ fun CareAppRoot(careViewModel: CareViewModel) {
         }
     }
 
-    LaunchedEffect(uiState.currentRole) {
-        val permissions = mutableListOf(
-            Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        )
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            permissions.add(Manifest.permission.POST_NOTIFICATIONS)
+    // Ask only for what each role needs, and on the target phone only after consent.
+    LaunchedEffect(uiState.currentRole, uiState.needsMonitoringConsent) {
+        val permissions = mutableListOf<String>()
+        if (uiState.currentRole == AppRole.TARGET && !uiState.needsMonitoringConsent) {
+            permissions += Manifest.permission.RECORD_AUDIO
+            permissions += Manifest.permission.ACCESS_FINE_LOCATION
+            permissions += Manifest.permission.ACCESS_COARSE_LOCATION
         }
-        permissionsLauncher.launch(permissions.toTypedArray())
+        if (uiState.currentRole != null &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+        ) {
+            permissions += Manifest.permission.POST_NOTIFICATIONS
+        }
+        if (permissions.isNotEmpty()) permissionsLauncher.launch(permissions.toTypedArray())
     }
 
     val layoutDirection = if (uiState.language == AppLanguage.ARABIC) {
@@ -109,7 +115,9 @@ fun CareAppRoot(careViewModel: CareViewModel) {
                     val isPaired = uiState.isTargetPaired || (uiState.targetDevice != null && uiState.targetDevice!!.pairedMonitorIds.isNotEmpty())
 
                     BackHandler {
-                        if (showTargetSettingsScreen) {
+                        if (showPairingFromSettings) {
+                            showPairingFromSettings = false
+                        } else if (showTargetSettingsScreen) {
                             showTargetSettingsScreen = false
                         } else {
                             careViewModel.resetRole()
@@ -163,6 +171,21 @@ fun CareAppRoot(careViewModel: CareViewModel) {
                                 onOpenSettings = { showTargetSettingsScreen = true }
                             )
                         }
+                    } else if (isPaired && !showPairingFromSettings) {
+                        TargetSettingsScreen(
+                            device = uiState.targetDevice,
+                            isLocationSharingEnabled = careViewModel.isLocationSharingEnabled(),
+                            errorMessage = uiState.targetErrorMessage,
+                            onToggleLocationSharing = careViewModel::setLocationSharing,
+                            onSetSoundThreshold = careViewModel::setSoundThreshold,
+                            onSetQuietHours = careViewModel::setQuietHours,
+                            onSetHomeHere = careViewModel::setHomeAtCurrentLocation,
+                            onClearGeofence = careViewModel::clearGeofence,
+                            onPauseMonitoring = careViewModel::setMonitoringPaused,
+                            onPermissionsChanged = careViewModel::initTargetDevice,
+                            onOpenPairing = { showPairingFromSettings = true },
+                            onBack = { showTargetSettingsScreen = false }
+                        )
                     } else {
                         TargetPairingScreen(
                             device = uiState.targetDevice,
@@ -173,7 +196,7 @@ fun CareAppRoot(careViewModel: CareViewModel) {
                             onModeChange = careViewModel::setTargetModeLocally,
                             onBackToRoles = {
                                 if (isPaired) {
-                                    showTargetSettingsScreen = false
+                                    showPairingFromSettings = false
                                 } else {
                                     careViewModel.resetRole()
                                 }

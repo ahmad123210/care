@@ -223,7 +223,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
 
                     // Check for incoming voice note from the other party to show floating player
                     val newLatest = msgs.firstOrNull()
-                    if (newLatest != null && newLatest.id != prevLatest?.id && !newLatest.audioBase64.isNullOrBlank()) {
+                    if (newLatest != null && newLatest.id != prevLatest?.id && newLatest.hasAudio) {
                         _uiState.value = _uiState.value.copy(activeFloatingVoiceMessage = newLatest)
                     }
                 }
@@ -410,6 +410,52 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
         resetRole()
     }
 
+    // --- Target-phone settings (the person on the target phone controls these) ---
+
+    fun isLocationSharingEnabled(): Boolean = userPrefs.isLocationSharingEnabled()
+
+    fun setLocationSharing(enabled: Boolean) {
+        userPrefs.setLocationSharingEnabled(enabled)
+        val devId = userPrefs.targetDeviceId.value
+        viewModelScope.launch {
+            if (!enabled) deviceRepo.updateTargetFields(devId, mapOf("latitude" to 0.0, "longitude" to 0.0))
+        }
+        // Restart the service so the sensors pick up the change.
+        MonitoringService.stop(getApplication())
+        MonitoringService.start(getApplication())
+    }
+
+    fun setSoundThreshold(db: Int) = updateOwnDevice(mapOf("soundThresholdDb" to db.coerceIn(40, 95)))
+
+    fun setQuietHours(start: Int, end: Int) = updateOwnDevice(mapOf("quietHoursStart" to start, "quietHoursEnd" to end))
+
+    fun setHomeAtCurrentLocation(radiusM: Int) {
+        val dev = _uiState.value.targetDevice ?: return
+        if (dev.latitude == 0.0 && dev.longitude == 0.0) {
+            _uiState.value = _uiState.value.copy(targetErrorMessage = "لا يتوفر موقع حالي بعد. تأكد من إذن الموقع وانتظر دقيقة.")
+            return
+        }
+        updateOwnDevice(
+            mapOf(
+                "geofenceLat" to dev.latitude, "geofenceLng" to dev.longitude,
+                "geofenceRadiusM" to radiusM, "isOutsideGeofence" to false
+            )
+        )
+    }
+
+    fun clearGeofence() = updateOwnDevice(mapOf("geofenceRadiusM" to 0, "isOutsideGeofence" to false))
+
+    fun setMonitoringPaused(paused: Boolean) {
+        updateOwnDevice(mapOf("isMonitoringActive" to !paused))
+        if (paused) MonitoringService.stop(getApplication()) else initTargetDevice()
+    }
+
+    private fun updateOwnDevice(fields: Map<String, Any?>) {
+        val devId = userPrefs.targetDeviceId.value
+        if (devId.isBlank()) return
+        viewModelScope.launch { deviceRepo.updateTargetFields(devId, fields) }
+    }
+
     fun approvePairRequest(request: PairRequest) {
         val devId = userPrefs.targetDeviceId.value
         viewModelScope.launch {
@@ -494,12 +540,12 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                         )
 
                         // Check for incoming Live Intercom audio from Caregiver
-                        val audio = updated.liveIntercomAudio
                         val sender = updated.liveIntercomSender
                         val ts = updated.liveIntercomTimestamp
-                        if (!audio.isNullOrBlank() && sender == "CAREGIVER" && ts > lastPlayedIntercomTimestamp) {
+                        val hasClip = !updated.liveIntercomAudio.isNullOrBlank() || !updated.liveIntercomUrl.isNullOrBlank()
+                        if (hasClip && sender == "CAREGIVER" && ts > lastPlayedIntercomTimestamp) {
                             lastPlayedIntercomTimestamp = ts
-                            audioManager.playVoiceMessage(audio)
+                            audioManager.playAudio(updated.liveIntercomAudio, updated.liveIntercomUrl)
                         }
                     }
                 }
@@ -750,12 +796,12 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playMessageAudio(message: CareMessage) {
-        val base64 = message.audioBase64 ?: return
+        if (!message.hasAudio) return
         _uiState.value = _uiState.value.copy(
             isPlayingVoice = true,
             activeFloatingVoiceMessage = message
         )
-        audioManager.playVoiceMessage(base64) {
+        audioManager.playAudio(message.audioBase64, message.audioUrl) {
             _uiState.value = _uiState.value.copy(isPlayingVoice = false)
         }
     }
@@ -981,11 +1027,14 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
         }
         val offline = list.firstOrNull { !it.isOnline && it.isMonitoringActive }
         val lowBattery = list.firstOrNull { it.isOnline && !it.isCharging && it.batteryLevel < CareDevice.LOW_BATTERY_PCT }
-        val loud = list.firstOrNull { it.isOnline && it.currentDb > it.soundThresholdDb }
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val outside = list.firstOrNull { it.isOutsideGeofence }
+        val loud = list.firstOrNull { it.isOnline && it.currentDb > it.soundThresholdDb && !it.isQuietHour(hour) }
         val alertText = when {
             fall != null -> "تنبيه عاجل: رصد سقوط مفاجئ في (${fall.effectiveDisplayName})!"
             sos != null -> "نداء عاجل من (${sos.effectiveDisplayName})!"
             missed != null -> "تنبيه دواء: ${missed.missedMedicineAlert}"
+            outside != null -> "تنبيه: (${outside.effectiveDisplayName}) خارج المنطقة الآمنة"
             offline != null -> "انقطع الاتصال بجهاز (${offline.effectiveDisplayName}) منذ أكثر من دقيقتين"
             lowBattery != null -> "بطارية جهاز (${lowBattery.effectiveDisplayName}) منخفضة: ${lowBattery.batteryLevel}%"
             loud != null -> "تنبيه: صوت بكاء أو ضوضاء مرتفعة (${loud.currentDb} dB) في (${loud.effectiveDisplayName})!"
@@ -1024,11 +1073,12 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
 
                 // Check for live intercom audio from Patient
                 val livePatientDev = list.firstOrNull {
-                    !it.liveIntercomAudio.isNullOrBlank() && it.liveIntercomSender == "PATIENT" && it.liveIntercomTimestamp > lastPlayedIntercomTimestamp
+                    (!it.liveIntercomAudio.isNullOrBlank() || !it.liveIntercomUrl.isNullOrBlank()) &&
+                        it.liveIntercomSender == "PATIENT" && it.liveIntercomTimestamp > lastPlayedIntercomTimestamp
                 }
                 if (livePatientDev != null) {
                     lastPlayedIntercomTimestamp = livePatientDev.liveIntercomTimestamp
-                    audioManager.playVoiceMessage(livePatientDev.liveIntercomAudio!!)
+                    audioManager.playAudio(livePatientDev.liveIntercomAudio, livePatientDev.liveIntercomUrl)
                 }
             }
         }

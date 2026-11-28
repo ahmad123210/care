@@ -85,6 +85,7 @@ class MonitoringService : Service() {
     }
 
     private fun startPipelines(deviceId: String) {
+        sensors.shareLocation = UserPreferencesRepository(applicationContext).isLocationSharingEnabled()
         sensors.startMonitoring()
 
         // Device settings (sound threshold, pause) and caregiver changes.
@@ -136,7 +137,11 @@ class MonitoringService : Service() {
                 }
                 wasFall = tel.isFallDetected
 
-                if (!tel.isFallDetected && policy.shouldLogSound(tel, threshold, now)) {
+                checkGeofence(deviceId, tel.latitude, tel.longitude)
+
+                val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                val quiet = latestDevice?.isQuietHour(hour) == true
+                if (!tel.isFallDetected && !quiet && policy.shouldLogSound(tel, threshold, now)) {
                     deviceRepo.publishLogEntry(
                         CareLogEntry(
                             deviceId = deviceId,
@@ -158,6 +163,31 @@ class MonitoringService : Service() {
                     )
                 }
             }
+        }
+    }
+
+    private var outsideReported: Boolean? = null
+
+    /** Elder mode safe zone: flags the device when it leaves the configured radius. */
+    private fun checkGeofence(deviceId: String, lat: Double, lng: Double) {
+        val dev = latestDevice ?: return
+        if (dev.geofenceRadiusM <= 0 || lat == 0.0 || lng == 0.0 || dev.geofenceLat == 0.0) return
+        val dist = FloatArray(1)
+        android.location.Location.distanceBetween(dev.geofenceLat, dev.geofenceLng, lat, lng, dist)
+        // 20 m hysteresis so GPS jitter at the edge does not flap.
+        val outside = if (dev.isOutsideGeofence) dist[0] > dev.geofenceRadiusM - 20 else dist[0] > dev.geofenceRadiusM + 20
+        if (outside == (outsideReported ?: dev.isOutsideGeofence)) return
+        outsideReported = outside
+        scope.launch {
+            deviceRepo.updateTargetFields(deviceId, mapOf("isOutsideGeofence" to outside))
+            deviceRepo.publishLogEntry(
+                CareLogEntry(
+                    deviceId = deviceId,
+                    eventType = "GEOFENCE",
+                    title = if (outside) "خرج من المنطقة الآمنة" else "عاد إلى المنطقة الآمنة",
+                    details = "المسافة عن المنزل ${dist[0].toInt()} متر"
+                )
+            )
         }
     }
 

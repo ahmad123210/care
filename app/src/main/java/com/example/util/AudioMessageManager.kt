@@ -145,6 +145,45 @@ class AudioMessageManager(private val context: Context) : TextToSpeech.OnInitLis
         }
     }
 
+    /** Streams a voice message stored in Firebase Storage. */
+    fun playVoiceUrl(url: String, onComplete: () -> Unit = {}) {
+        try {
+            stopPlaying()
+            val player = MediaPlayer()
+            player.setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            player.setDataSource(url)
+            player.setOnPreparedListener { it.start() }
+            player.setOnCompletionListener {
+                stopPlaying()
+                onComplete()
+            }
+            player.setOnErrorListener { _, _, _ ->
+                stopPlaying()
+                onComplete()
+                true
+            }
+            player.prepareAsync()
+            mediaPlayer = player
+        } catch (e: Exception) {
+            Log.e("AudioMessageManager", "Error streaming voice message", e)
+            onComplete()
+        }
+    }
+
+    /** Plays whichever copy of the audio a message carries. */
+    fun playAudio(base64: String?, url: String?, onComplete: () -> Unit = {}) {
+        when {
+            !url.isNullOrBlank() -> playVoiceUrl(url, onComplete)
+            !base64.isNullOrBlank() -> playVoiceMessage(base64, onComplete)
+            else -> onComplete()
+        }
+    }
+
     fun stopPlaying() {
         try {
             mediaPlayer?.stop()

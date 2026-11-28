@@ -63,7 +63,7 @@ fun FloatingVoicePlayerView(
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
-        visible = message != null && !message.audioBase64.isNullOrBlank(),
+        visible = message != null && message.hasAudio,
         enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
         exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
         modifier = modifier

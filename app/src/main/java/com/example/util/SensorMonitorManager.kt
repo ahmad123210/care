@@ -137,32 +137,59 @@ class SensorMonitorManager(private val context: Context) : SensorEventListener {
         }
     }
 
-    private fun getLocationSafely(): Pair<Double, Double> {
-        val hasFine = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
+    // Fused location (Google Play services): accurate fixes with balanced power use.
+    private val fusedClient by lazy {
+        try { com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context) } catch (_: Exception) { null }
+    }
+    @Volatile private var lastLat = 0.0
+    @Volatile private var lastLng = 0.0
+    private var locationCallback: com.google.android.gms.location.LocationCallback? = null
 
-        val hasCoarse = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
+    /** Set to false when the person on the target phone turns location sharing off. */
+    @Volatile var shareLocation: Boolean = true
 
-        if (!hasFine && !hasCoarse) return Pair(0.0, 0.0)
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-        return try {
-            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
-            val gpsLoc = locationManager?.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
-            val netLoc = locationManager?.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
-            val best = gpsLoc ?: netLoc
-            if (best != null) {
-                Pair(best.latitude, best.longitude)
-            } else {
-                Pair(0.0, 0.0)
+    @SuppressLint("MissingPermission")
+    private fun startLocationUpdates() {
+        if (locationCallback != null || !hasLocationPermission()) return
+        val client = fusedClient ?: return
+        try {
+            val request = com.google.android.gms.location.LocationRequest.Builder(
+                com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, 60_000L
+            ).setMinUpdateIntervalMillis(30_000L).build()
+            val cb = object : com.google.android.gms.location.LocationCallback() {
+                override fun onLocationResult(result: com.google.android.gms.location.LocationResult) {
+                    result.lastLocation?.let {
+                        lastLat = it.latitude
+                        lastLng = it.longitude
+                    }
+                }
             }
-        } catch (_: Exception) {
-            Pair(0.0, 0.0)
+            client.lastLocation.addOnSuccessListener { loc ->
+                if (loc != null && lastLat == 0.0) {
+                    lastLat = loc.latitude
+                    lastLng = loc.longitude
+                }
+            }
+            client.requestLocationUpdates(request, cb, android.os.Looper.getMainLooper())
+            locationCallback = cb
+        } catch (e: Exception) {
+            Log.w("CareMonitorSensor", "Location updates unavailable: ${e.message}")
         }
+    }
+
+    private fun stopLocationUpdates() {
+        locationCallback?.let { cb -> try { fusedClient?.removeLocationUpdates(cb) } catch (_: Exception) {} }
+        locationCallback = null
+    }
+
+    private fun getLocationSafely(): Pair<Double, Double> {
+        if (!shareLocation) return Pair(0.0, 0.0)
+        if (locationCallback == null) startLocationUpdates()
+        return Pair(lastLat, lastLng)
     }
 
     @SuppressLint("MissingPermission")
@@ -212,6 +239,7 @@ class SensorMonitorManager(private val context: Context) : SensorEventListener {
     fun stopMonitoring() {
         monitorJob?.cancel()
         monitorJob = null
+        stopLocationUpdates()
 
         try {
             sensorManager?.unregisterListener(this)

@@ -152,6 +152,15 @@ data class CareDevice(
     val liveIntercomAudio: String? = null,
     val liveIntercomSender: String? = null,
     val liveIntercomTimestamp: Long = 0L,
+    val liveIntercomUrl: String? = null,
+    /** Optional safe zone (elder mode): alert when the phone leaves it. */
+    val geofenceLat: Double = 0.0,
+    val geofenceLng: Double = 0.0,
+    val geofenceRadiusM: Int = 0,
+    val isOutsideGeofence: Boolean = false,
+    /** Hours (0-23) during which loud-sound alerts are muted; -1 = disabled. */
+    val quietHoursStart: Int = -1,
+    val quietHoursEnd: Int = -1,
     /** uid -> email of every paired caregiver (written by the target when it approves a request). */
     val memberEmails: Map<String, String> = emptyMap(),
     /** uid -> access expiry in millis, 0 = never (written by the owner). */
@@ -162,6 +171,13 @@ data class CareDevice(
 ) {
     /** A device that has not sent a heartbeat for 2 minutes is treated as offline. */
     fun isStale(now: Long = System.currentTimeMillis()): Boolean = now - lastHeartbeat > OFFLINE_AFTER_MS
+
+    /** True if [hour] (0-23) falls in the quiet window, which may wrap past midnight. */
+    fun isQuietHour(hour: Int): Boolean {
+        if (quietHoursStart !in 0..23 || quietHoursEnd !in 0..23 || quietHoursStart == quietHoursEnd) return false
+        return if (quietHoursStart < quietHoursEnd) hour in quietHoursStart until quietHoursEnd
+        else hour >= quietHoursStart || hour < quietHoursEnd
+    }
 
     val effectiveDisplayName: String
         get() = patientDisplayName.ifBlank { name.ifBlank { if (mode == CareMode.CHILD) "الطفل" else "المريض" } }
@@ -238,6 +254,13 @@ data class CareDevice(
                 liveIntercomAudio = map["liveIntercomAudio"] as? String,
                 liveIntercomSender = map["liveIntercomSender"] as? String,
                 liveIntercomTimestamp = (map["liveIntercomTimestamp"] as? Number)?.toLong() ?: 0L,
+                liveIntercomUrl = map["liveIntercomUrl"] as? String,
+                geofenceLat = (map["geofenceLat"] as? Number)?.toDouble() ?: 0.0,
+                geofenceLng = (map["geofenceLng"] as? Number)?.toDouble() ?: 0.0,
+                geofenceRadiusM = (map["geofenceRadiusM"] as? Number)?.toInt() ?: 0,
+                isOutsideGeofence = map["isOutsideGeofence"] as? Boolean ?: false,
+                quietHoursStart = (map["quietHoursStart"] as? Number)?.toInt() ?: -1,
+                quietHoursEnd = (map["quietHoursEnd"] as? Number)?.toInt() ?: -1,
                 memberEmails = (map["memberEmails"] as? Map<*, *>)
                     ?.mapNotNull { (k, v) -> if (k is String && v is String) k to v else null }
                     ?.toMap() ?: emptyMap(),
@@ -295,8 +318,14 @@ data class CareMessage(
     val imageBase64: String? = null,
     val isAutoPlay: Boolean = false,
     val timestamp: Long = System.currentTimeMillis(),
-    val isRead: Boolean = false
+    val isRead: Boolean = false,
+    /** Media stored in Firebase Storage (new messages); base64 fields remain for old ones. */
+    val audioUrl: String? = null,
+    val imageUrl: String? = null
 ) {
+    val hasAudio: Boolean get() = !audioUrl.isNullOrBlank() || !audioBase64.isNullOrBlank()
+    val hasImage: Boolean get() = !imageUrl.isNullOrBlank() || !imageBase64.isNullOrBlank()
+
     fun toMap(): Map<String, Any?> = mapOf(
         "id" to id,
         "deviceId" to deviceId,
@@ -309,7 +338,9 @@ data class CareMessage(
         "imageBase64" to imageBase64,
         "isAutoPlay" to isAutoPlay,
         "timestamp" to timestamp,
-        "isRead" to isRead
+        "isRead" to isRead,
+        "audioUrl" to audioUrl,
+        "imageUrl" to imageUrl
     )
 
     companion object {
@@ -325,7 +356,9 @@ data class CareMessage(
             imageBase64 = map["imageBase64"] as? String,
             isAutoPlay = map["isAutoPlay"] as? Boolean ?: false,
             timestamp = (map["timestamp"] as? Number)?.toLong() ?: System.currentTimeMillis(),
-            isRead = map["isRead"] as? Boolean ?: false
+            isRead = map["isRead"] as? Boolean ?: false,
+            audioUrl = map["audioUrl"] as? String,
+            imageUrl = map["imageUrl"] as? String
         )
     }
 }

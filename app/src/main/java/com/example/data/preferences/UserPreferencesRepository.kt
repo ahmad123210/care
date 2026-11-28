@@ -132,6 +132,13 @@ class UserPreferencesRepository(context: Context) {
         prefs.edit().putBoolean(KEY_MONITORING_CONSENT, granted).apply()
     }
 
+    /** Whether the target phone shares its location with caregivers. */
+    fun isLocationSharingEnabled(): Boolean = prefs.getBoolean(KEY_SHARE_LOCATION, true)
+
+    fun setLocationSharingEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHARE_LOCATION, enabled).apply()
+    }
+
     private fun getOrCreateDeviceId(): String {
         var id = prefs.getString(KEY_DEVICE_ID, null)
         if (id == null) {
@@ -197,6 +204,7 @@ class UserPreferencesRepository(context: Context) {
         private const val KEY_CARE_MODE = "key_care_mode"
         private const val KEY_DEVICE_ID = "key_device_id"
         private const val KEY_MONITORING_CONSENT = "key_monitoring_consent"
+        private const val KEY_SHARE_LOCATION = "key_share_location"
         private const val KEY_CAREGIVER_ID = "key_caregiver_id"
         private const val KEY_PAIRED_DEVICE_IDS = "key_paired_device_ids"
         private const val KEY_TARGET_IS_PAIRED = "key_target_is_paired"

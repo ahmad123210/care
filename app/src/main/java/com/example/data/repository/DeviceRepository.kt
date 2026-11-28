@@ -284,14 +284,45 @@ class DeviceRepository {
 
     // --------------------------------------------------------------- messages
 
+    private val storage: com.google.firebase.storage.FirebaseStorage? by lazy {
+        try { com.google.firebase.storage.FirebaseStorage.getInstance() } catch (_: Exception) { null }
+    }
+
+    /**
+     * Uploads a voice note or photo to Firebase Storage under devices/{deviceId}/media/
+     * and returns its download URL. Returns null if Storage is unavailable.
+     */
+    private suspend fun uploadMedia(deviceId: String, name: String, base64: String, contentType: String): String? {
+        val st = storage ?: return null
+        return try {
+            val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+            val ref = st.reference.child("devices/$deviceId/media/$name")
+            val meta = com.google.firebase.storage.StorageMetadata.Builder().setContentType(contentType).build()
+            ref.putBytes(bytes, meta).await()
+            ref.downloadUrl.await().toString()
+        } catch (e: Exception) {
+            Log.w(TAG, "Media upload failed, keeping inline copy: ${e.message}")
+            null
+        }
+    }
+
     suspend fun sendMessage(message: CareMessage): Result<Unit> = withContext(Dispatchers.IO) {
         val col = sub(message.deviceId, SUB_MESSAGES) ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
         val uid = currentUid ?: return@withContext Result.failure(Exception("غير مسجل الدخول"))
-        // The security rules require senderId to be the signed-in user.
-        val msg = message.copy(
-            id = message.id.ifBlank { col.document().id },
-            senderId = uid
-        )
+        val id = message.id.ifBlank { col.document().id }
+
+        // Firestore documents are limited to 1 MB, so media goes to Storage.
+        var msg = message.copy(id = id, senderId = uid) // rules require senderId == signed-in user
+        msg.audioBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
+            uploadMedia(msg.deviceId, "$id.m4a", b64, "audio/mp4")?.let { url ->
+                msg = msg.copy(audioUrl = url, audioBase64 = null)
+            }
+        }
+        msg.imageBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
+            uploadMedia(msg.deviceId, "$id.jpg", b64, "image/jpeg")?.let { url ->
+                msg = msg.copy(imageUrl = url, imageBase64 = null)
+            }
+        }
 
         val list = sharedMessagesRegistry.value[msg.deviceId]?.toMutableList() ?: mutableListOf()
         if (list.none { it.id == msg.id }) {
@@ -313,11 +344,16 @@ class DeviceRepository {
     /** Push-to-talk clip delivered through the device document. */
     suspend fun sendLiveIntercomAudio(deviceId: String, senderRole: String, base64Audio: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            deviceDoc(deviceId)?.update(
-                "liveIntercomAudio", base64Audio,
-                "liveIntercomSender", senderRole,
-                "liveIntercomTimestamp", System.currentTimeMillis()
-            )?.await()
+            val now = System.currentTimeMillis()
+            val url = uploadMedia(deviceId, "intercom_$now.m4a", base64Audio, "audio/mp4")
+            val fields = if (url != null) {
+                mapOf<String, Any?>("liveIntercomUrl" to url, "liveIntercomAudio" to null,
+                    "liveIntercomSender" to senderRole, "liveIntercomTimestamp" to now)
+            } else {
+                mapOf<String, Any?>("liveIntercomAudio" to base64Audio, "liveIntercomUrl" to null,
+                    "liveIntercomSender" to senderRole, "liveIntercomTimestamp" to now)
+            }
+            deviceDoc(deviceId)?.update(fields)?.await()
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "sendLiveIntercomAudio failed", e)
@@ -549,6 +585,17 @@ class DeviceRepository {
             } catch (e: Exception) {
                 Log.w(TAG, "Telemetry update failed: ${e.message}")
             }
+        }
+    }
+
+    /** Writes settings/state fields on a device document (target, or caregivers with settings permission). */
+    suspend fun updateTargetFields(deviceId: String, fields: Map<String, Any?>): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            deviceDoc(deviceId)?.update(fields)?.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.w(TAG, "updateTargetFields failed: ${e.message}")
+            Result.failure(e)
         }
     }
 
