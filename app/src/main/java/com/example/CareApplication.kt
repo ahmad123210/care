@@ -11,6 +11,15 @@ class CareApplication : Application() {
         com.example.notifications.NotificationChannels.createAll(this)
         initFirebaseSafely()
         try {
+            if (FirebaseApp.getApps(this).isNotEmpty()) {
+                // Crash reports from release builds only.
+                com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance()
+                    .isCrashlyticsCollectionEnabled = !BuildConfig.DEBUG
+            }
+        } catch (e: Exception) {
+            Log.w("CareApplication", "Crashlytics unavailable: ${e.message}")
+        }
+        try {
             if (FirebaseApp.getApps(this).isNotEmpty()) AppCheckInstaller.install()
         } catch (e: Exception) {
             Log.e("CareApplication", "Could not install App Check", e)
