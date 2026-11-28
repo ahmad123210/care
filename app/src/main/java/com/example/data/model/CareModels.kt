@@ -151,7 +151,11 @@ data class CareDevice(
     val latestCompletionAlert: String? = null,
     val liveIntercomAudio: String? = null,
     val liveIntercomSender: String? = null,
-    val liveIntercomTimestamp: Long = 0L
+    val liveIntercomTimestamp: Long = 0L,
+    /** uid -> email of every paired caregiver (written by the target when it approves a request). */
+    val memberEmails: Map<String, String> = emptyMap(),
+    /** uid -> access expiry in millis, 0 = never (written by the owner). */
+    val memberExpiry: Map<String, Long> = emptyMap()
 ) {
     val effectiveDisplayName: String
         get() = patientDisplayName.ifBlank { name.ifBlank { if (mode == CareMode.CHILD) "الطفل" else "المريض" } }
@@ -182,7 +186,9 @@ data class CareDevice(
         "latestCompletionAlert" to latestCompletionAlert,
         "liveIntercomAudio" to liveIntercomAudio,
         "liveIntercomSender" to liveIntercomSender,
-        "liveIntercomTimestamp" to liveIntercomTimestamp
+        "liveIntercomTimestamp" to liveIntercomTimestamp,
+        "memberEmails" to memberEmails,
+        "memberExpiry" to memberExpiry
     )
 
     companion object {
@@ -220,9 +226,44 @@ data class CareDevice(
                 latestCompletionAlert = map["latestCompletionAlert"] as? String,
                 liveIntercomAudio = map["liveIntercomAudio"] as? String,
                 liveIntercomSender = map["liveIntercomSender"] as? String,
-                liveIntercomTimestamp = (map["liveIntercomTimestamp"] as? Number)?.toLong() ?: 0L
+                liveIntercomTimestamp = (map["liveIntercomTimestamp"] as? Number)?.toLong() ?: 0L,
+                memberEmails = (map["memberEmails"] as? Map<*, *>)
+                    ?.mapNotNull { (k, v) -> if (k is String && v is String) k to v else null }
+                    ?.toMap() ?: emptyMap(),
+                memberExpiry = (map["memberExpiry"] as? Map<*, *>)
+                    ?.mapNotNull { (k, v) -> if (k is String && v is Number) k to v.toLong() else null }
+                    ?.toMap() ?: emptyMap()
             )
         }
+    }
+}
+
+/**
+ * A caregiver's request to pair with a target device. The target must approve it.
+ */
+data class PairRequest(
+    val monitorUid: String = "",
+    val email: String = "",
+    val code: String = "",
+    val nickname: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+) {
+    fun toMap(): Map<String, Any> = mapOf(
+        "monitorUid" to monitorUid,
+        "email" to email,
+        "code" to code,
+        "nickname" to nickname,
+        "createdAt" to createdAt
+    )
+
+    companion object {
+        fun fromMap(map: Map<String, Any?>): PairRequest = PairRequest(
+            monitorUid = map["monitorUid"] as? String ?: "",
+            email = map["email"] as? String ?: "",
+            code = map["code"] as? String ?: "",
+            nickname = map["nickname"] as? String ?: "",
+            createdAt = (map["createdAt"] as? Number)?.toLong() ?: 0L
+        )
     }
 }
 
@@ -310,6 +351,36 @@ data class CaregiverMember(
 ) {
     val isExpired: Boolean
         get() = expiresAt in 1 until System.currentTimeMillis()
+
+    fun toMap(): Map<String, Any> = mapOf(
+        "userId" to userId,
+        "email" to email,
+        "role" to role.name,
+        "durationHours" to durationHours,
+        "createdAt" to createdAt,
+        "expiresAt" to expiresAt,
+        "canEditMedicine" to canEditMedicine,
+        "canTakeSnapshot" to canTakeSnapshot,
+        "canChangeSettings" to canChangeSettings
+    )
+
+    companion object {
+        fun fromMap(id: String, map: Map<String, Any?>): CaregiverMember = CaregiverMember(
+            userId = map["userId"] as? String ?: id,
+            email = map["email"] as? String ?: "",
+            role = try {
+                CaregiverRole.valueOf(map["role"] as? String ?: CaregiverRole.NURSE.name)
+            } catch (_: Exception) {
+                CaregiverRole.NURSE
+            },
+            durationHours = (map["durationHours"] as? Number)?.toInt() ?: 0,
+            createdAt = (map["createdAt"] as? Number)?.toLong() ?: 0L,
+            expiresAt = (map["expiresAt"] as? Number)?.toLong() ?: 0L,
+            canEditMedicine = map["canEditMedicine"] as? Boolean ?: true,
+            canTakeSnapshot = map["canTakeSnapshot"] as? Boolean ?: true,
+            canChangeSettings = map["canChangeSettings"] as? Boolean ?: false
+        )
+    }
 }
 
 /**

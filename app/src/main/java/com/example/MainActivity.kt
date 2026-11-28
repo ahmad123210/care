@@ -27,6 +27,10 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.AppRole
 import com.example.data.model.CareMode
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.InfoMessageDialog
+import com.example.ui.screens.MonitoringActiveBadge
+import com.example.ui.screens.MonitoringConsentScreen
+import com.example.ui.screens.PairRequestDialog
 import com.example.ui.screens.ChildInteractionScreen
 import com.example.ui.screens.MonitorDashboardScreen
 import com.example.ui.screens.PatientInteractionScreen
@@ -96,7 +100,12 @@ fun CareAppRoot(careViewModel: CareViewModel) {
                     )
                 }
 
-                AppRole.TARGET -> {
+                AppRole.TARGET -> if (uiState.needsMonitoringConsent) {
+                    MonitoringConsentScreen(
+                        onAccept = careViewModel::grantMonitoringConsent,
+                        onDecline = careViewModel::declineMonitoringConsent
+                    )
+                } else {
                     val isPaired = uiState.isTargetPaired || (uiState.targetDevice != null && uiState.targetDevice!!.pairedMonitorIds.isNotEmpty())
 
                     BackHandler {
@@ -171,9 +180,24 @@ fun CareAppRoot(careViewModel: CareViewModel) {
                             }
                         )
                     }
+
+                    // Caregivers only get access after the person on this phone approves.
+                    uiState.pendingPairRequests.firstOrNull()?.let { req ->
+                        PairRequestDialog(
+                            request = req,
+                            onApprove = { careViewModel.approvePairRequest(req) },
+                            onReject = { careViewModel.rejectPairRequest(req) }
+                        )
+                    }
+                    if (uiState.targetDevice?.isMonitoringActive != false && uiState.targetDeviceId.isNotBlank()) {
+                        MonitoringActiveBadge()
+                    }
                 }
 
                 AppRole.MONITOR -> {
+                    uiState.infoMessage?.let { msg ->
+                        InfoMessageDialog(message = msg, onDismiss = careViewModel::dismissInfoMessage)
+                    }
                     BackHandler {
                         if (uiState.session.isAuthenticated) {
                             careViewModel.signOut()

@@ -7,7 +7,6 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.data.model.UserSession
-import com.example.data.remote.FirebaseRestService
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.auth.FirebaseAuth
@@ -18,10 +17,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.tasks.await
 
 /**
- * Resilient Firebase Authentication repository.
- * Uses direct Firebase REST HTTPS for email and password authentication,
- * preventing socket timeouts and "failed to connect to www.googleapis.com:443" errors,
- * while seamlessly supporting Google Sign-In via Credential Manager.
+ * Firebase Authentication repository (Firebase Auth SDK).
+ * Caregivers sign in with email/password or Google; target phones use anonymous auth.
  */
 class AuthRepository {
 
@@ -52,41 +49,77 @@ class AuthRepository {
         }
     }
 
+    private fun sessionFrom(user: com.google.firebase.auth.FirebaseUser?, fallbackEmail: String = ""): UserSession =
+        UserSession(
+            userId = user?.uid ?: "",
+            email = user?.email ?: fallbackEmail,
+            isAuthenticated = user != null && !user.isAnonymous
+        )
+
+    private fun mapAuthError(e: Exception): Exception {
+        val code = (e as? com.google.firebase.auth.FirebaseAuthException)?.errorCode ?: ""
+        val msg = when (code) {
+            "ERROR_INVALID_EMAIL" -> "صيغة البريد الإلكتروني غير صحيحة"
+            "ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL", "ERROR_USER_NOT_FOUND" ->
+                "البريد الإلكتروني أو كلمة المرور غير صحيحة"
+            "ERROR_EMAIL_ALREADY_IN_USE" -> "هذا البريد مسجل مسبقاً، جرّب تسجيل الدخول"
+            "ERROR_WEAK_PASSWORD" -> "كلمة المرور ضعيفة"
+            "ERROR_TOO_MANY_REQUESTS" -> "محاولات كثيرة، حاول لاحقاً"
+            else -> e.localizedMessage ?: "تعذر تسجيل الدخول"
+        }
+        return Exception(msg, e)
+    }
+
     /**
-     * Caregiver signs in using Email & Password.
-     * Direct HTTPS REST guarantees zero socket timeout or gRPC failure.
+     * Caregiver signs in using Email & Password through the Firebase Auth SDK,
+     * so that Firestore requests carry the user's credentials.
      */
     suspend fun signIn(email: String, pass: String): Result<UserSession> {
-        val restResult = FirebaseRestService.signInWithEmail(email, pass)
-
-        return restResult.map { authResult ->
-            val session = UserSession(
-                userId = authResult.userId,
-                email = authResult.email,
-                idToken = authResult.idToken,
-                isAuthenticated = true
-            )
+        val auth = firebaseAuth ?: return Result.failure(Exception("Firebase غير مهيأ"))
+        return try {
+            val res = auth.signInWithEmailAndPassword(email.trim(), pass).await()
+            val session = sessionFrom(res.user, email)
             _sessionState.value = session
-            session
+            Result.success(session)
+        } catch (e: Exception) {
+            Result.failure(mapAuthError(e))
         }
     }
 
     /**
      * Caregiver creates a new account using Email & Password.
-     * Directly interacts with Firebase Identity Toolkit.
      */
     suspend fun signUp(email: String, pass: String): Result<UserSession> {
-        val restResult = FirebaseRestService.signUpWithEmail(email, pass)
-
-        return restResult.map { authResult ->
-            val session = UserSession(
-                userId = authResult.userId,
-                email = authResult.email,
-                idToken = authResult.idToken,
-                isAuthenticated = true
-            )
+        val auth = firebaseAuth ?: return Result.failure(Exception("Firebase غير مهيأ"))
+        return try {
+            val res = auth.createUserWithEmailAndPassword(email.trim(), pass).await()
+            val session = sessionFrom(res.user, email)
             _sessionState.value = session
-            session
+            Result.success(session)
+        } catch (e: Exception) {
+            Result.failure(mapAuthError(e))
+        }
+    }
+
+    /**
+     * Gives the target (child / patient) phone a stable identity through anonymous
+     * sign-in. The returned uid is used as the device id, which lets the security
+     * rules restrict each device document to that phone and its paired caregivers.
+     */
+    suspend fun ensureDeviceIdentity(): Result<String> {
+        val auth = firebaseAuth ?: return Result.failure(Exception("Firebase غير مهيأ"))
+        return try {
+            val current = auth.currentUser
+            if (current != null && current.isAnonymous) {
+                Result.success(current.uid)
+            } else {
+                if (current != null) auth.signOut()
+                val res = auth.signInAnonymously().await()
+                val id = res.user?.uid ?: return Result.failure(Exception("تعذر إنشاء هوية للجهاز"))
+                Result.success(id)
+            }
+        } catch (e: Exception) {
+            Result.failure(Exception("تعذر إنشاء هوية للجهاز: ${e.localizedMessage}", e))
         }
     }
 
@@ -128,36 +161,12 @@ class AuthRepository {
                 val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
                 val googleToken = googleIdTokenCredential.idToken
 
-                // Exchange Google ID Token with Firebase REST
-                val restResult = FirebaseRestService.signInWithGoogleIdToken(googleToken)
-                if (restResult.isSuccess) {
-                    val authResult = restResult.getOrThrow()
-                    val session = UserSession(
-                        userId = authResult.userId,
-                        email = authResult.email.ifBlank { googleIdTokenCredential.id },
-                        idToken = authResult.idToken,
-                        isAuthenticated = true
-                    )
-                    _sessionState.value = session
-                    Result.success(session)
-                } else {
-                    // Fallback to FirebaseAuth SDK if available
-                    val auth = firebaseAuth
-                    if (auth != null) {
-                        val authCred = GoogleAuthProvider.getCredential(googleToken, null)
-                        val fbResult = auth.signInWithCredential(authCred).await()
-                        val u = fbResult.user
-                        val session = UserSession(
-                            userId = u?.uid ?: "",
-                            email = u?.email ?: "",
-                            isAuthenticated = true
-                        )
-                        _sessionState.value = session
-                        Result.success(session)
-                    } else {
-                        Result.failure(restResult.exceptionOrNull() ?: Exception("فشل التحقق من حساب Google"))
-                    }
-                }
+                val auth = firebaseAuth ?: return Result.failure(Exception("Firebase غير مهيأ"))
+                val authCred = GoogleAuthProvider.getCredential(googleToken, null)
+                val fbResult = auth.signInWithCredential(authCred).await()
+                val session = sessionFrom(fbResult.user, googleIdTokenCredential.id)
+                _sessionState.value = session
+                Result.success(session)
             } else {
                 Result.failure(Exception("نوع الاعتماد المسترجع من Google غير متوقع"))
             }
