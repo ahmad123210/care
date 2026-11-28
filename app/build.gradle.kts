@@ -7,6 +7,7 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+  alias(libs.plugins.firebase.crashlytics)
 }
 
 // Firebase client values come from .env or environment variables, never from source.
@@ -57,6 +58,10 @@ android {
       isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
+      // Upload R8 mapping files to Crashlytics only when the Firebase config is present.
+      configure<com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsExtension> {
+        mappingFileUploadEnabled = file("google-services.json").exists()
+      }
     }
     debug {
       // Use the shared debug keystore only when it exists locally (it is not committed).
@@ -128,6 +133,7 @@ dependencies {
   implementation(libs.firebase.auth)
   implementation(libs.firebase.messaging)
   implementation(libs.firebase.storage)
+  implementation(libs.firebase.crashlytics)
   implementation(libs.mediapipe.tasks.audio)
   implementation(libs.glance.appwidget)
   implementation(libs.androidx.credentials)
