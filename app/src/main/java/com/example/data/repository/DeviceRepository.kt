@@ -8,6 +8,7 @@ import com.example.data.model.CareMessage
 import com.example.data.model.CareMode
 import com.example.data.model.CareReminderCard
 import com.example.data.model.CaregiverMember
+import com.example.data.model.MedicineSchedule
 import com.example.data.model.PairRequest
 import com.example.util.NumberUtils
 import com.google.firebase.auth.FirebaseAuth
@@ -703,6 +704,106 @@ class DeviceRepository {
             removeTeamMember(device.deviceId, uid)
         }
         Result.success(Unit)
+    }
+
+    // -------------------------------------------------------------- medicines
+
+    fun observeMedicines(deviceId: String): Flow<List<MedicineSchedule>> = callbackFlow {
+        var reg: ListenerRegistration? = null
+        val col = sub(deviceId, SUB_MEDICINES)
+        if (col != null && deviceId.isNotBlank()) {
+            reg = col.addSnapshotListener { snap, err ->
+                if (err != null) {
+                    Log.w(TAG, "Medicines listener warning: ${err.message}")
+                    return@addSnapshotListener
+                }
+                val items = snap?.documents
+                    ?.map { MedicineSchedule.fromMap(it.id, it.data ?: emptyMap()) }
+                    ?.sortedWith(compareBy({ it.timeHour }, { it.timeMinute }))
+                    ?: emptyList()
+                trySend(items)
+            }
+        } else {
+            trySend(emptyList())
+        }
+        awaitClose { reg?.remove() }
+    }
+
+    suspend fun getMedicine(deviceId: String, medicineId: String): MedicineSchedule? = withContext(Dispatchers.IO) {
+        try {
+            val snap = sub(deviceId, SUB_MEDICINES)?.document(medicineId)?.get()?.await()
+            if (snap != null && snap.exists()) MedicineSchedule.fromMap(snap.id, snap.data ?: emptyMap()) else null
+        } catch (e: Exception) {
+            Log.w(TAG, "getMedicine failed: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun saveMedicine(medicine: MedicineSchedule): Result<MedicineSchedule> = withContext(Dispatchers.IO) {
+        val col = sub(medicine.deviceId, SUB_MEDICINES) ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+        val med = medicine.copy(id = medicine.id.ifBlank { col.document().id })
+        try {
+            col.document(med.id).set(med.toMap()).await()
+            Result.success(med)
+        } catch (e: Exception) {
+            Log.e(TAG, "saveMedicine failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMedicine(deviceId: String, medicineId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            sub(deviceId, SUB_MEDICINES)?.document(medicineId)?.delete()?.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /** Target confirms a dose. */
+    suspend fun markMedicineTaken(deviceId: String, medicineId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            sub(deviceId, SUB_MEDICINES)?.document(medicineId)?.update(
+                mapOf("isTakenToday" to true, "lastTakenAt" to System.currentTimeMillis())
+            )?.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "markMedicineTaken failed", e)
+            Result.failure(e)
+        }
+    }
+
+    /** Target reports a dose that was not confirmed in time (caregivers get a push). */
+    suspend fun reportMissedMedicine(deviceId: String, medicine: MedicineSchedule): Result<Unit> = withContext(Dispatchers.IO) {
+        val text = "لم يُؤكَّد تناول دواء ${medicine.name} (${medicine.formattedTime})"
+        try {
+            deviceDoc(deviceId)?.update(
+                mapOf("missedMedicineAlert" to text, "missedMedicineAt" to System.currentTimeMillis())
+            )?.await()
+            publishLogEntry(
+                CareLogEntry(deviceId = deviceId, eventType = "MEDICINE_MISSED", title = "دواء لم يُؤخذ", details = text)
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // ------------------------------------------------------------------- push
+
+    /** Stores this phone's FCM token so Cloud Functions can notify the user. */
+    suspend fun saveMessagingToken(userId: String, token: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val db = firestore ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+        if (userId.isBlank() || token.isBlank()) return@withContext Result.failure(Exception("missing user or token"))
+        try {
+            db.collection("users").document(userId).collection("tokens").document(token)
+                .set(mapOf("token" to token, "platform" to "android", "updatedAt" to System.currentTimeMillis()))
+                .await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.w(TAG, "saveMessagingToken failed: ${e.message}")
+            Result.failure(e)
+        }
     }
 
     // ---------------------------------------------------------------- privacy

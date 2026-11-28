@@ -155,8 +155,14 @@ data class CareDevice(
     /** uid -> email of every paired caregiver (written by the target when it approves a request). */
     val memberEmails: Map<String, String> = emptyMap(),
     /** uid -> access expiry in millis, 0 = never (written by the owner). */
-    val memberExpiry: Map<String, Long> = emptyMap()
+    val memberExpiry: Map<String, Long> = emptyMap(),
+    /** Latest missed-dose alert written by the target's medicine alarm. */
+    val missedMedicineAlert: String? = null,
+    val missedMedicineAt: Long = 0L
 ) {
+    /** A device that has not sent a heartbeat for 2 minutes is treated as offline. */
+    fun isStale(now: Long = System.currentTimeMillis()): Boolean = now - lastHeartbeat > OFFLINE_AFTER_MS
+
     val effectiveDisplayName: String
         get() = patientDisplayName.ifBlank { name.ifBlank { if (mode == CareMode.CHILD) "الطفل" else "المريض" } }
 
@@ -188,10 +194,15 @@ data class CareDevice(
         "liveIntercomSender" to liveIntercomSender,
         "liveIntercomTimestamp" to liveIntercomTimestamp,
         "memberEmails" to memberEmails,
-        "memberExpiry" to memberExpiry
+        "memberExpiry" to memberExpiry,
+        "missedMedicineAlert" to missedMedicineAlert,
+        "missedMedicineAt" to missedMedicineAt
     )
 
     companion object {
+        const val OFFLINE_AFTER_MS = 2 * 60 * 1000L
+        const val LOW_BATTERY_PCT = 15
+
         @Suppress("UNCHECKED_CAST")
         fun fromMap(id: String, map: Map<String, Any?>): CareDevice {
             val modeStr = map["mode"] as? String ?: CareMode.CHILD.name
@@ -232,7 +243,9 @@ data class CareDevice(
                     ?.toMap() ?: emptyMap(),
                 memberExpiry = (map["memberExpiry"] as? Map<*, *>)
                     ?.mapNotNull { (k, v) -> if (k is String && v is Number) k to v.toLong() else null }
-                    ?.toMap() ?: emptyMap()
+                    ?.toMap() ?: emptyMap(),
+                missedMedicineAlert = map["missedMedicineAlert"] as? String,
+                missedMedicineAt = (map["missedMedicineAt"] as? Number)?.toLong() ?: 0L
             )
         }
     }
@@ -329,10 +342,51 @@ data class MedicineSchedule(
     val timeMinute: Int = 0,
     val isAutoSpeech: Boolean = true,
     val isTakenToday: Boolean = false,
-    val notes: String = ""
+    val notes: String = "",
+    /** When the dose was last confirmed; "taken today" is derived from it, so it resets daily. */
+    val lastTakenAt: Long = 0L
 ) {
     val formattedTime: String
         get() = String.format(Locale.US, "%02d:%02d", timeHour, timeMinute)
+
+    fun toMap(): Map<String, Any> = mapOf(
+        "id" to id,
+        "deviceId" to deviceId,
+        "name" to name,
+        "dosage" to dosage,
+        "timeHour" to timeHour,
+        "timeMinute" to timeMinute,
+        "isAutoSpeech" to isAutoSpeech,
+        "isTakenToday" to isTakenToday,
+        "notes" to notes,
+        "lastTakenAt" to lastTakenAt
+    )
+
+    companion object {
+        fun isSameDay(a: Long, b: Long): Boolean {
+            if (a <= 0L || b <= 0L) return false
+            val ca = java.util.Calendar.getInstance().apply { timeInMillis = a }
+            val cb = java.util.Calendar.getInstance().apply { timeInMillis = b }
+            return ca.get(java.util.Calendar.YEAR) == cb.get(java.util.Calendar.YEAR) &&
+                ca.get(java.util.Calendar.DAY_OF_YEAR) == cb.get(java.util.Calendar.DAY_OF_YEAR)
+        }
+
+        fun fromMap(id: String, map: Map<String, Any?>): MedicineSchedule {
+            val lastTaken = (map["lastTakenAt"] as? Number)?.toLong() ?: 0L
+            return MedicineSchedule(
+                id = id,
+                deviceId = map["deviceId"] as? String ?: "",
+                name = map["name"] as? String ?: "",
+                dosage = map["dosage"] as? String ?: "",
+                timeHour = (map["timeHour"] as? Number)?.toInt() ?: 8,
+                timeMinute = (map["timeMinute"] as? Number)?.toInt() ?: 0,
+                isAutoSpeech = map["isAutoSpeech"] as? Boolean ?: true,
+                isTakenToday = isSameDay(lastTaken, System.currentTimeMillis()),
+                notes = map["notes"] as? String ?: "",
+                lastTakenAt = lastTaken
+            )
+        }
+    }
 }
 
 /**

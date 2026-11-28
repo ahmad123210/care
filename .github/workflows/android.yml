@@ -27,7 +27,18 @@ jobs:
       - name: Release shrinking (R8)
         run: ./gradlew --no-configuration-cache minifyReleaseWithR8
       - name: Unit tests
-        run: ./gradlew --no-configuration-cache testDebugUnitTest
+        # Maven Central sometimes rate-limits runners (HTTP 429) while downloading
+        # test-only artifacts. Retry only that case; real test failures fail at once.
+        run: |
+          for attempt in 1 2 3; do
+            if ./gradlew --no-configuration-cache testDebugUnitTest 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0; then
+              exit 0
+            fi
+            grep -q "Received status code 429" test.log || exit 1
+            echo "Maven Central rate limit hit, retrying in $((attempt * 60))s"
+            sleep $((attempt * 60))
+          done
+          exit 1
       - name: Lint
         run: ./gradlew --no-configuration-cache lintDebug
         continue-on-error: true
@@ -39,3 +50,16 @@ jobs:
             app/build/reports
             app/build/outputs/apk/debug/*.apk
           retention-days: 7
+
+  functions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Build Cloud Functions
+        working-directory: functions
+        run: |
+          npm ci
+          npm run build
