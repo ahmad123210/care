@@ -14,9 +14,9 @@ class TelemetryUploadPolicy(
     private val loudRepeatMs: Long = 10_000L,
     private val soundLogCooldownMs: Long = 60_000L
 ) {
-    private var lastUploadAt = 0L
-    private var lastLoudUploadAt = 0L
-    private var lastSoundLogAt = 0L
+    private var lastUploadAt = NEVER
+    private var lastLoudUploadAt = NEVER
+    private var lastSoundLogAt = NEVER
     private var last: TelemetryData? = null
     private var lowBatteryReported = false
 
@@ -61,5 +61,10 @@ class TelemetryUploadPolicy(
         if (lowBatteryReported) return false
         lowBatteryReported = true
         return true
+    }
+
+    private companion object {
+        /** Far enough in the past that the first event is never throttled. */
+        const val NEVER = Long.MIN_VALUE / 2
     }
 }
