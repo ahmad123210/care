@@ -271,7 +271,7 @@ fun PatientInteractionScreen(
                             .fillMaxWidth()
                             .padding(bottom = 10.dp)
                             .clickable {
-                                if (!latestCaregiverMsg.audioBase64.isNullOrBlank()) {
+                                if (latestCaregiverMsg.hasAudio) {
                                     onPlayMessageAudio(latestCaregiverMsg)
                                 } else {
                                     selectedTab = 1
@@ -289,7 +289,7 @@ fun PatientInteractionScreen(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = if (!latestCaregiverMsg.audioBase64.isNullOrBlank()) Icons.Default.VolumeUp else Icons.Default.Chat,
+                                        imageVector = if (latestCaregiverMsg.hasAudio) Icons.Default.VolumeUp else Icons.Default.Chat,
                                         contentDescription = null,
                                         tint = Color.White,
                                         modifier = Modifier.size(20.dp)
@@ -305,7 +305,7 @@ fun PatientInteractionScreen(
                                     color = Color(0xFF1E3A8A)
                                 )
                                 Text(
-                                    text = if (!latestCaregiverMsg.audioBase64.isNullOrBlank()) "اضغط لسماع التسجيل الصوتي" else "اضغط لفتح المحادثة والرد",
+                                    text = if (latestCaregiverMsg.hasAudio) "اضغط لسماع التسجيل الصوتي" else "اضغط لفتح المحادثة والرد",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFF2563EB)
                                 )

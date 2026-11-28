@@ -40,6 +40,7 @@ type Device = {
   activeRequest?: { type?: string; title?: string; emoji?: string; timestamp?: number } | null;
   missedMedicineAlert?: string | null;
   missedMedicineAt?: number;
+  isOutsideGeofence?: boolean;
 };
 
 function displayName(d: Device): string {
@@ -119,6 +120,10 @@ export const onDeviceUpdated = onDocumentUpdated("devices/{deviceId}", async (ev
   const lowBefore = (before.batteryLevel ?? 100) < LOW_BATTERY_PCT && !before.isCharging;
   if (lowNow && !lowBefore) {
     await notify(id, after, "🔋 بطارية منخفضة", `بطارية جهاز ${name} ${after.batteryLevel}%`, false);
+  }
+
+  if (after.isOutsideGeofence && !before.isOutsideGeofence) {
+    await notify(id, after, "📍 خارج المنطقة الآمنة", `${name} خرج من نطاق المنزل`, true);
   }
 
   if (after.isOnline && before.isOnline === false) {

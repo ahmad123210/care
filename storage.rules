@@ -1,0 +1,26 @@
+rules_version = '2';
+
+// Voice notes, photos and intercom clips: devices/{deviceId}/media/{file}
+// Readable and writable only by the target phone and its paired caregivers.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function device(deviceId) {
+      return firestore.get(/databases/(default)/documents/devices/$(deviceId)).data;
+    }
+    function canAccess(deviceId) {
+      return request.auth != null
+        && (request.auth.uid == deviceId
+            || request.auth.uid in device(deviceId).get('pairedMonitorIds', []));
+    }
+
+    match /devices/{deviceId}/media/{fileName} {
+      allow read: if canAccess(deviceId);
+      allow create: if canAccess(deviceId)
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('audio/.*|image/.*');
+      allow delete: if request.auth != null
+        && (request.auth.uid == deviceId || device(deviceId).get('ownerUserId', '') == request.auth.uid);
+      allow update: if false;
+    }
+  }
+}

@@ -418,8 +418,22 @@ private fun WhatsAppMessageBubble(
                     Spacer(modifier = Modifier.height(2.dp))
                 }
 
-                // Shared Image display
-                if (!message.imageBase64.isNullOrBlank()) {
+                // Shared image stored in Firebase Storage
+                if (!message.imageUrl.isNullOrBlank()) {
+                    coil.compose.AsyncImage(
+                        model = message.imageUrl,
+                        contentDescription = "صورة مرسلة",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+
+                // Older messages carry the image inline
+                if (message.imageUrl.isNullOrBlank() && !message.imageBase64.isNullOrBlank()) {
                     val imageBitmap = remember(message.imageBase64) {
                         try {
                             val bytes = Base64.decode(message.imageBase64, Base64.DEFAULT)
@@ -444,7 +458,7 @@ private fun WhatsAppMessageBubble(
                 }
 
                 // Voice Note or Text content
-                if (!message.audioBase64.isNullOrBlank()) {
+                if (message.hasAudio) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
