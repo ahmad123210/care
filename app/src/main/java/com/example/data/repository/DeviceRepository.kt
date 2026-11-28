@@ -7,15 +7,20 @@ import com.example.data.model.CareLogEntry
 import com.example.data.model.CareMessage
 import com.example.data.model.CareMode
 import com.example.data.model.CareReminderCard
-import com.example.data.remote.FirebaseRestService
+import com.example.data.model.CaregiverMember
+import com.example.data.model.PairRequest
 import com.example.util.NumberUtils
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.CollectionReference
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,34 +32,47 @@ import java.security.SecureRandom
 import java.util.Locale
 
 /**
- * Resilient Cloud Firestore Device Repository.
- * Synchronizes devices, real-time messages, urgent active requests, and event logs.
+ * Cloud Firestore device repository.
+ *
+ * Every request goes through the Firestore SDK, so it carries the signed-in user's
+ * credentials and is checked by `firestore.rules`:
+ *
+ *   devices/{deviceId}                      deviceId == anonymous uid of the target phone
+ *   devices/{deviceId}/pairRequests/{uid}   caregiver asks to pair, target approves
+ *   devices/{deviceId}/messages|logs|medicines|team
+ *   pairing_codes/{code}                    short-lived code -> deviceId
  */
 class DeviceRepository {
 
     private val firestore: FirebaseFirestore? by lazy {
         try {
-            val db = FirebaseFirestore.getInstance()
-            try {
-                val settings = FirebaseFirestoreSettings.Builder()
-                    .setPersistenceEnabled(true)
-                    .build()
-                db.firestoreSettings = settings
-            } catch (_: Exception) {}
-            db
+            FirebaseFirestore.getInstance()
         } catch (e: Exception) {
-            Log.e("CareMonitorDevice", "Could not get FirebaseFirestore instance", e)
+            Log.e(TAG, "Could not get FirebaseFirestore instance", e)
             null
         }
     }
 
-    private val ioScope = CoroutineScope(Dispatchers.IO)
+    private val currentUid: String?
+        get() = try { FirebaseAuth.getInstance().currentUser?.uid } catch (_: Exception) { null }
+
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     companion object {
+        private const val TAG = "CareMonitorDevice"
         const val COLLECTION_DEVICES = "devices"
         const val COLLECTION_CODES = "pairing_codes"
-        const val COLLECTION_MESSAGES = "care_messages"
-        const val COLLECTION_LOGS = "care_logs"
+        const val SUB_MESSAGES = "messages"
+        const val SUB_LOGS = "logs"
+        const val SUB_REQUESTS = "pairRequests"
+        const val SUB_TEAM = "team"
+        const val SUB_MEDICINES = "medicines"
+
+        /** Pairing codes are valid for 10 minutes. */
+        const val PAIRING_CODE_TTL_MS = 10 * 60 * 1000L
+
+        private const val MESSAGE_LIMIT = 200L
+        private const val LOG_LIMIT = 300L
 
         // In-memory cache for fast, reactive UI updates
         val sharedDeviceRegistry = MutableStateFlow<Map<String, CareDevice>>(emptyMap())
@@ -62,481 +80,432 @@ class DeviceRepository {
         val sharedLogsRegistry = MutableStateFlow<Map<String, List<CareLogEntry>>>(emptyMap())
     }
 
-    /**
-     * Target device generates a 6-digit code and registers itself in Cloud Firestore.
-     */
-    suspend fun registerTargetDevice(deviceId: String, initialMode: CareMode): Result<CareDevice> = withContext(Dispatchers.IO) {
-        val random = SecureRandom()
-        val codeNumber = 100000 + random.nextInt(900000)
-        val code = String.format(Locale.US, "%06d", codeNumber)
-        val expiresAt = System.currentTimeMillis() + (60 * 60 * 1000L) // 1 hour
+    private fun deviceDoc(deviceId: String): DocumentReference? =
+        firestore?.collection(COLLECTION_DEVICES)?.document(deviceId)
 
-        val existing = sharedDeviceRegistry.value[deviceId]
-        val device = (existing ?: CareDevice(deviceId = deviceId)).copy(
-            deviceId = deviceId,
-            name = if (existing?.name.isNullOrBlank()) "جهاز الهدف" else existing.name,
-            mode = initialMode,
-            pairingCode = code,
-            pairingCodeExpiresAt = expiresAt,
-            lastHeartbeat = System.currentTimeMillis(),
-            isMonitoringActive = true
-        )
+    private fun sub(deviceId: String, name: String): CollectionReference? =
+        deviceDoc(deviceId)?.collection(name)
 
-        // Cache locally immediately
-        val map = sharedDeviceRegistry.value.toMutableMap()
-        map[deviceId] = device
-        sharedDeviceRegistry.value = map
-
-        // 1. Write via direct HTTPS REST to avoid gRPC connection drop
-        val restResult = FirebaseRestService.publishPairingCode(
-            deviceId = deviceId,
-            code = code,
-            mode = initialMode,
-            name = device.name,
-            idToken = null
-        )
-
-        // 2. Also try Firestore SDK in parallel
-        try {
-            firestore?.collection(COLLECTION_DEVICES)?.document(deviceId)?.set(device.toMap())
-            firestore?.collection(COLLECTION_CODES)?.document(code)?.set(
-                mapOf(
-                    "deviceId" to deviceId,
-                    "pairingCode" to code,
-                    "pairingCodeExpiresAt" to expiresAt,
-                    "createdAt" to System.currentTimeMillis()
-                )
-            )
-        } catch (_: Exception) {}
-
-        if (restResult.isFailure) {
-            val err = restResult.exceptionOrNull()
-            Log.w("CareMonitorDevice", "REST publish warning: ${err?.message}")
-            if (err?.message?.contains("PERMISSION_DENIED") == true) {
-                return@withContext Result.failure(err)
-            }
-        }
-
-        Result.success(device)
+    private fun cacheDevice(deviceId: String, transform: (CareDevice) -> CareDevice) {
+        val current = sharedDeviceRegistry.value[deviceId] ?: return
+        val m = sharedDeviceRegistry.value.toMutableMap()
+        m[deviceId] = transform(current)
+        sharedDeviceRegistry.value = m
     }
 
+    // ------------------------------------------------------------------ target
+
     /**
-     * Caregiver phone pairs with Target phone via 6-digit code in Cloud Firestore.
+     * Target device registers itself and publishes a fresh, short-lived pairing code.
+     * [deviceId] must be the target's own Firebase Auth uid.
+     */
+    suspend fun registerTargetDevice(deviceId: String, initialMode: CareMode): Result<CareDevice> = withContext(Dispatchers.IO) {
+        val db = firestore ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+        if (deviceId.isBlank()) return@withContext Result.failure(Exception("هوية الجهاز غير متوفرة"))
+
+        val random = SecureRandom()
+        val expiresAt = System.currentTimeMillis() + PAIRING_CODE_TTL_MS
+
+        try {
+            val ref = db.collection(COLLECTION_DEVICES).document(deviceId)
+            val existingSnap = try { ref.get().await() } catch (_: Exception) { null }
+            val existing = existingSnap?.takeIf { it.exists() }?.let { CareDevice.fromMap(it.id, it.data ?: emptyMap()) }
+
+            // Remove the previous code so it cannot be reused.
+            existing?.pairingCode?.takeIf { it.isNotBlank() }?.let { old ->
+                try { db.collection(COLLECTION_CODES).document(old).delete().await() } catch (_: Exception) {}
+            }
+
+            // Publish a new code (retry on the rare collision with another device's code).
+            var code = ""
+            for (attempt in 0 until 5) {
+                val candidate = String.format(Locale.US, "%06d", 100000 + random.nextInt(900000))
+                try {
+                    db.collection(COLLECTION_CODES).document(candidate).set(
+                        mapOf(
+                            "deviceId" to deviceId,
+                            "expiresAt" to expiresAt,
+                            "createdAt" to System.currentTimeMillis()
+                        )
+                    ).await()
+                    code = candidate
+                    break
+                } catch (e: Exception) {
+                    Log.w(TAG, "Pairing code collision or error, retrying: ${e.message}")
+                }
+            }
+            if (code.isBlank()) return@withContext Result.failure(Exception("تعذر إنشاء رمز اقتران، حاول مرة أخرى"))
+
+            // Only target-owned fields are written; caregivers are never overwritten.
+            val fields = mutableMapOf<String, Any>(
+                "deviceId" to deviceId,
+                "mode" to initialMode.name,
+                "pairingCode" to code,
+                "pairingCodeExpiresAt" to expiresAt,
+                "lastHeartbeat" to System.currentTimeMillis(),
+                "isOnline" to true,
+                "isMonitoringActive" to true
+            )
+            if (existing == null) {
+                fields["name"] = "جهاز الهدف"
+                fields["pairedMonitorIds"] = emptyList<String>()
+            }
+            ref.set(fields, SetOptions.merge()).await()
+
+            val device = (existing ?: CareDevice(deviceId = deviceId, name = "جهاز الهدف")).copy(
+                mode = initialMode,
+                pairingCode = code,
+                pairingCodeExpiresAt = expiresAt,
+                lastHeartbeat = System.currentTimeMillis(),
+                isMonitoringActive = true
+            )
+            val map = sharedDeviceRegistry.value.toMutableMap()
+            map[deviceId] = device
+            sharedDeviceRegistry.value = map
+            Result.success(device)
+        } catch (e: Exception) {
+            Log.e(TAG, "registerTargetDevice failed", e)
+            Result.failure(Exception("فشل تسجيل الجهاز في السحابة: ${e.localizedMessage}", e))
+        }
+    }
+
+    /** Target observes caregivers waiting for approval. */
+    fun observePairRequests(deviceId: String): Flow<List<PairRequest>> = callbackFlow {
+        val col = sub(deviceId, SUB_REQUESTS)
+        var reg: ListenerRegistration? = null
+        if (col != null && deviceId.isNotBlank()) {
+            reg = col.addSnapshotListener { snap, err ->
+                if (err != null) {
+                    Log.w(TAG, "Pair requests listener: ${err.message}")
+                    return@addSnapshotListener
+                }
+                val now = System.currentTimeMillis()
+                val items = snap?.documents
+                    ?.map { PairRequest.fromMap(it.data ?: emptyMap()) }
+                    ?.filter { it.monitorUid.isNotBlank() && now - it.createdAt < PAIRING_CODE_TTL_MS }
+                    ?.sortedBy { it.createdAt }
+                    ?: emptyList()
+                trySend(items)
+            }
+        } else {
+            trySend(emptyList())
+        }
+        awaitClose { reg?.remove() }
+    }
+
+    /** Target approves a caregiver: adds it to pairedMonitorIds and retires the code. */
+    suspend fun approvePairRequest(deviceId: String, request: PairRequest): Result<Unit> = withContext(Dispatchers.IO) {
+        val db = firestore ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+        try {
+            val ref = db.collection(COLLECTION_DEVICES).document(deviceId)
+            val snap = ref.get().await()
+            val dev = CareDevice.fromMap(deviceId, snap.data ?: emptyMap())
+            val updates = mutableMapOf<String, Any>(
+                "pairedMonitorIds" to FieldValue.arrayUnion(request.monitorUid),
+                "memberEmails.${request.monitorUid}" to request.email
+            )
+            if (dev.ownerUserId.isBlank()) {
+                updates["ownerUserId"] = request.monitorUid
+                if (request.nickname.isNotBlank()) updates["name"] = request.nickname
+            }
+            ref.update(updates).await()
+            ref.collection(SUB_REQUESTS).document(request.monitorUid).delete().await()
+            if (dev.pairingCode.isNotBlank()) {
+                try { db.collection(COLLECTION_CODES).document(dev.pairingCode).delete().await() } catch (_: Exception) {}
+            }
+            publishLogEntry(
+                CareLogEntry(
+                    deviceId = deviceId,
+                    eventType = "PAIRING",
+                    title = "تمت الموافقة على راعٍ جديد",
+                    details = request.email
+                )
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "approvePairRequest failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun rejectPairRequest(deviceId: String, request: PairRequest): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            sub(deviceId, SUB_REQUESTS)?.document(request.monitorUid)?.delete()?.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // ---------------------------------------------------------------- monitor
+
+    /**
+     * Caregiver asks to pair with a target via its 6-digit code. The target phone has to
+     * approve the request before the caregiver can see any of its data.
      */
     suspend fun pairWithCode(
         monitorUserId: String,
         inputCode: String,
         customName: String
-    ): Result<CareDevice> = withContext(Dispatchers.IO) {
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val db = firestore ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
         val cleanCode = NumberUtils.normalizeDigits(inputCode.trim())
         if (cleanCode.length != 6) {
             return@withContext Result.failure(Exception("يجب أن يتكون رمز الاقتران من 6 أرقام"))
         }
-
-        // 1. Try direct HTTPS REST lookup and patch
-        val restResult = FirebaseRestService.pairDeviceWithCode(
-            caregiverUserId = monitorUserId,
-            code = cleanCode,
-            customName = customName,
-            idToken = null
-        )
-
-        if (restResult.isSuccess) {
-            val dev = restResult.getOrThrow()
-            val m = sharedDeviceRegistry.value.toMutableMap()
-            m[dev.deviceId] = dev
-            sharedDeviceRegistry.value = m
-            return@withContext Result.success(dev)
-        }
-
-        val restErr = restResult.exceptionOrNull()
-        if (restErr?.message?.contains("PERMISSION_DENIED") == true) {
-            return@withContext Result.failure(restErr)
-        }
-
-        // 2. Fallback to Firestore SDK
-        val db = firestore
-        if (db != null) {
-            try {
-                val codeDoc = db.collection(COLLECTION_CODES).document(cleanCode).get().await()
-                var targetId: String? = null
-                if (codeDoc.exists()) {
-                    targetId = codeDoc.getString("deviceId")
-                }
-                if (targetId == null) {
-                    val q = db.collection(COLLECTION_DEVICES).whereEqualTo("pairingCode", cleanCode).get().await()
-                    targetId = q.documents.firstOrNull()?.id
-                }
-
-                if (targetId != null) {
-                    db.collection(COLLECTION_DEVICES).document(targetId).update(
-                        "pairedMonitorIds", FieldValue.arrayUnion(monitorUserId),
-                        "name", customName.ifBlank { "جهاز الرعاية" },
-                        "ownerUserId", monitorUserId
-                    ).await()
-
-                    val updatedDoc = db.collection(COLLECTION_DEVICES).document(targetId).get().await()
-                    val dev = CareDevice.fromMap(targetId, updatedDoc.data ?: emptyMap())
-                    val m = sharedDeviceRegistry.value.toMutableMap()
-                    m[targetId] = dev
-                    sharedDeviceRegistry.value = m
-                    return@withContext Result.success(dev)
-                }
-            } catch (e: Exception) {
-                Log.e("CareMonitorDevice", "SDK pairing error", e)
+        try {
+            val codeDoc = db.collection(COLLECTION_CODES).document(cleanCode).get().await()
+            val targetId = codeDoc.getString("deviceId")
+            val expiresAt = codeDoc.getLong("expiresAt") ?: 0L
+            if (!codeDoc.exists() || targetId.isNullOrBlank()) {
+                return@withContext Result.failure(Exception("رمز الاقتران غير صحيح. تأكد من الرمز الظاهر على هاتف الطفل أو المريض."))
             }
+            if (expiresAt < System.currentTimeMillis()) {
+                return@withContext Result.failure(Exception("انتهت صلاحية الرمز. اطلب رمزاً جديداً من هاتف الطفل أو المريض."))
+            }
+            val email = try { FirebaseAuth.getInstance().currentUser?.email } catch (_: Exception) { null } ?: ""
+            val request = PairRequest(
+                monitorUid = monitorUserId,
+                email = email,
+                code = cleanCode,
+                nickname = customName,
+                createdAt = System.currentTimeMillis()
+            )
+            db.collection(COLLECTION_DEVICES).document(targetId)
+                .collection(SUB_REQUESTS).document(monitorUserId)
+                .set(request.toMap()).await()
+            Result.success(targetId)
+        } catch (e: Exception) {
+            Log.e(TAG, "pairWithCode failed", e)
+            Result.failure(Exception("تعذر إرسال طلب الاقتران: ${e.localizedMessage}", e))
         }
-
-        Result.failure(restErr ?: Exception("رمز الاقتران ($cleanCode) غير موجود في السحابة. تأكد من الرمز الظاهر على هاتف الهدف."))
     }
 
-    /**
-     * Sends a text or voice message to Cloud Firestore using both REST and SDK.
-     */
+    // --------------------------------------------------------------- messages
+
     suspend fun sendMessage(message: CareMessage): Result<Unit> = withContext(Dispatchers.IO) {
-        // Cache locally in memory
-        val list = sharedMessagesRegistry.value[message.deviceId]?.toMutableList() ?: mutableListOf()
-        if (list.none { it.id == message.id }) {
-            list.add(0, message)
+        val col = sub(message.deviceId, SUB_MESSAGES) ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+        val uid = currentUid ?: return@withContext Result.failure(Exception("غير مسجل الدخول"))
+        // The security rules require senderId to be the signed-in user.
+        val msg = message.copy(
+            id = message.id.ifBlank { col.document().id },
+            senderId = uid
+        )
+
+        val list = sharedMessagesRegistry.value[msg.deviceId]?.toMutableList() ?: mutableListOf()
+        if (list.none { it.id == msg.id }) {
+            list.add(0, msg)
             val m = sharedMessagesRegistry.value.toMutableMap()
-            m[message.deviceId] = list
+            m[msg.deviceId] = list
             sharedMessagesRegistry.value = m
         }
 
-        // 1. Direct HTTPS REST write to ensure instant cloud delivery
-        FirebaseRestService.postCareMessage(message)
-
-        // 2. Also write via Firestore SDK in parallel
         try {
-            firestore?.collection(COLLECTION_MESSAGES)
-                ?.document(message.id)
-                ?.set(message.toMap())
-        } catch (_: Exception) {}
-
-        Result.success(Unit)
+            col.document(msg.id).set(msg.toMap()).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "sendMessage failed", e)
+            Result.failure(e)
+        }
     }
 
-    /**
-     * Sends immediate Walkie-Talkie / Live Intercom audio stream.
-     */
+    /** Push-to-talk clip delivered through the device document. */
     suspend fun sendLiveIntercomAudio(deviceId: String, senderRole: String, base64Audio: String): Result<Unit> = withContext(Dispatchers.IO) {
-        FirebaseRestService.sendLiveIntercomAudio(deviceId, senderRole, base64Audio)
         try {
-            firestore?.collection(COLLECTION_DEVICES)?.document(deviceId)?.update(
+            deviceDoc(deviceId)?.update(
                 "liveIntercomAudio", base64Audio,
                 "liveIntercomSender", senderRole,
                 "liveIntercomTimestamp", System.currentTimeMillis()
-            )
-        } catch (_: Exception) {}
-        Result.success(Unit)
+            )?.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "sendLiveIntercomAudio failed", e)
+            Result.failure(e)
+        }
     }
 
-    /**
-     * Real-time listener for messages between caregiver and patient.
-     * Orders client-side to prevent Firestore composite index errors.
-     */
     fun observeMessages(deviceId: String): Flow<List<CareMessage>> = callbackFlow {
         trySend(sharedMessagesRegistry.value[deviceId] ?: emptyList())
-
-        val db = firestore
         var reg: ListenerRegistration? = null
-
-        if (db != null && deviceId.isNotBlank()) {
-            try {
-                reg = db.collection(COLLECTION_MESSAGES)
-                    .whereEqualTo("deviceId", deviceId)
-                    .addSnapshotListener { snap, err ->
-                        if (err != null) {
-                            Log.w("CareMonitorDevice", "Messages listener warning: ${err.message}")
-                            return@addSnapshotListener
-                        }
-                        if (snap != null) {
-                            val items = snap.documents.map { doc ->
-                                CareMessage.fromMap(doc.id, doc.data ?: emptyMap())
-                            }.sortedByDescending { it.timestamp }
-                            val m = sharedMessagesRegistry.value.toMutableMap()
-                            m[deviceId] = items
-                            sharedMessagesRegistry.value = m
-                            trySend(items)
-                        }
+        val col = sub(deviceId, SUB_MESSAGES)
+        if (col != null && deviceId.isNotBlank()) {
+            reg = col.orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(MESSAGE_LIMIT)
+                .addSnapshotListener { snap, err ->
+                    if (err != null) {
+                        Log.w(TAG, "Messages listener warning: ${err.message}")
+                        return@addSnapshotListener
                     }
-            } catch (e: Exception) {
-                Log.e("CareMonitorDevice", "Could not attach message listener", e)
-            }
+                    if (snap != null) {
+                        val items = snap.documents.map { CareMessage.fromMap(it.id, it.data ?: emptyMap()) }
+                        val m = sharedMessagesRegistry.value.toMutableMap()
+                        m[deviceId] = items
+                        sharedMessagesRegistry.value = m
+                        trySend(items)
+                    }
+                }
         }
-
-        val localJob = CoroutineScope(Dispatchers.Default).launch {
-            sharedMessagesRegistry.collect { regMap ->
-                regMap[deviceId]?.let { trySend(it) }
-            }
-        }
-
-        awaitClose {
-            reg?.remove()
-            localJob.cancel()
-        }
+        awaitClose { reg?.remove() }
     }
 
-    /**
-     * Real-time listener for event logs for a specific target device.
-     */
+    // ------------------------------------------------------------------- logs
+
     fun observeLogs(deviceId: String): Flow<List<CareLogEntry>> = callbackFlow {
         trySend(sharedLogsRegistry.value[deviceId] ?: emptyList())
-
-        val db = firestore
         var reg: ListenerRegistration? = null
-
-        if (db != null && deviceId.isNotBlank()) {
-            try {
-                reg = db.collection(COLLECTION_LOGS)
-                    .whereEqualTo("deviceId", deviceId)
-                    .addSnapshotListener { snap, err ->
-                        if (err != null) {
-                            Log.w("CareMonitorDevice", "Logs listener warning: ${err.message}")
-                            return@addSnapshotListener
-                        }
-                        if (snap != null) {
-                            val items = snap.documents.map { doc ->
-                                CareLogEntry.fromMap(doc.id, doc.data ?: emptyMap())
-                            }.sortedByDescending { it.timestamp }
-                            val m = sharedLogsRegistry.value.toMutableMap()
-                            m[deviceId] = items
-                            sharedLogsRegistry.value = m
-                            trySend(items)
-                        }
+        val col = sub(deviceId, SUB_LOGS)
+        if (col != null && deviceId.isNotBlank()) {
+            reg = col.orderBy("timestamp", Query.Direction.DESCENDING)
+                .limit(LOG_LIMIT)
+                .addSnapshotListener { snap, err ->
+                    if (err != null) {
+                        Log.w(TAG, "Logs listener warning: ${err.message}")
+                        return@addSnapshotListener
                     }
-            } catch (e: Exception) {
-                Log.e("CareMonitorDevice", "Could not attach logs listener", e)
-            }
+                    if (snap != null) {
+                        val items = snap.documents.map { CareLogEntry.fromMap(it.id, it.data ?: emptyMap()) }
+                        val m = sharedLogsRegistry.value.toMutableMap()
+                        m[deviceId] = items
+                        sharedLogsRegistry.value = m
+                        trySend(items)
+                    }
+                }
         }
-
-        val localJob = CoroutineScope(Dispatchers.Default).launch {
-            sharedLogsRegistry.collect { regMap ->
-                regMap[deviceId]?.let { trySend(it) }
-            }
-        }
-
-        awaitClose {
-            reg?.remove()
-            localJob.cancel()
-        }
+        awaitClose { reg?.remove() }
     }
 
-    /**
-     * Publishes a log entry to Cloud Firestore and in-memory registry.
-     */
     suspend fun publishLogEntry(log: CareLogEntry): Result<Unit> = withContext(Dispatchers.IO) {
-        val currentList = sharedLogsRegistry.value[log.deviceId]?.toMutableList() ?: mutableListOf()
-        if (currentList.none { it.id == log.id }) {
-            currentList.add(0, log)
+        val col = sub(log.deviceId, SUB_LOGS) ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+        val entry = log.copy(id = log.id.ifBlank { col.document().id })
+        val currentList = sharedLogsRegistry.value[entry.deviceId]?.toMutableList() ?: mutableListOf()
+        if (currentList.none { it.id == entry.id }) {
+            currentList.add(0, entry)
             val m = sharedLogsRegistry.value.toMutableMap()
-            m[log.deviceId] = currentList
+            m[entry.deviceId] = currentList
             sharedLogsRegistry.value = m
         }
-
         try {
-            firestore?.collection(COLLECTION_LOGS)?.document(log.id)?.set(log.toMap())
-        } catch (_: Exception) {}
-
-        Result.success(Unit)
+            col.document(entry.id).set(entry.toMap()).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.w(TAG, "publishLogEntry failed: ${e.message}")
+            Result.failure(e)
+        }
     }
 
-    /**
-     * Patient presses a quick request card (e.g. Water, Bathroom, SOS).
-     * Publishes activeRequest to Firestore so a floating badge appears on Caregiver device.
-     */
+    // ------------------------------------------------------- requests / alerts
+
     suspend fun publishActiveRequest(deviceId: String, request: CareActiveRequest): Result<Unit> = withContext(Dispatchers.IO) {
-        val current = sharedDeviceRegistry.value[deviceId]
-        if (current != null) {
-            val updated = current.copy(activeRequest = request)
-            val m = sharedDeviceRegistry.value.toMutableMap()
-            m[deviceId] = updated
-            sharedDeviceRegistry.value = m
-        }
-
+        cacheDevice(deviceId) { it.copy(activeRequest = request) }
         try {
-            firestore?.collection(COLLECTION_DEVICES)
-                ?.document(deviceId)
-                ?.update("activeRequest", request.toMap())
-                ?.await()
-
-            // Also record in logs
-            val logEntry = CareLogEntry(
-                id = "log_${System.currentTimeMillis()}",
-                deviceId = deviceId,
-                eventType = "REQUEST",
-                title = "طلب مساعدة: ${request.title}",
-                details = request.details,
-                timestamp = System.currentTimeMillis()
+            deviceDoc(deviceId)?.update("activeRequest", request.toMap())?.await()
+            publishLogEntry(
+                CareLogEntry(
+                    deviceId = deviceId,
+                    eventType = "REQUEST",
+                    title = "طلب مساعدة: ${request.title}",
+                    details = request.details
+                )
             )
-            firestore?.collection(COLLECTION_LOGS)?.document(logEntry.id)?.set(logEntry.toMap())
             Result.success(Unit)
         } catch (e: Exception) {
-            Log.e("CareMonitorDevice", "Error publishing active request", e)
-            Result.success(Unit)
+            Log.e(TAG, "Error publishing active request", e)
+            Result.failure(e)
         }
     }
 
-    /**
-     * Caregiver taps "تم التلبية" on the floating badge.
-     */
     suspend fun resolveActiveRequest(deviceId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val current = sharedDeviceRegistry.value[deviceId]
-        if (current != null) {
-            val updated = current.copy(activeRequest = null)
-            val m = sharedDeviceRegistry.value.toMutableMap()
-            m[deviceId] = updated
-            sharedDeviceRegistry.value = m
-        }
-
+        cacheDevice(deviceId) { it.copy(activeRequest = null) }
         try {
-            firestore?.collection(COLLECTION_DEVICES)
-                ?.document(deviceId)
-                ?.update("activeRequest", null)
-                ?.await()
+            deviceDoc(deviceId)?.update("activeRequest", null)?.await()
             Result.success(Unit)
         } catch (e: Exception) {
-            Log.e("CareMonitorDevice", "Error resolving active request", e)
-            Result.success(Unit)
+            Log.e(TAG, "Error resolving active request", e)
+            Result.failure(e)
         }
     }
 
-    /**
-     * Target finishes routine or takes medicine -> sends completion alert to Caregiver.
-     */
     suspend fun notifyCompletion(deviceId: String, taskTitle: String): Result<Unit> = withContext(Dispatchers.IO) {
         val alert = "تم الإنجاز: $taskTitle"
-        val current = sharedDeviceRegistry.value[deviceId]
-        if (current != null) {
-            val updated = current.copy(latestCompletionAlert = alert)
-            val m = sharedDeviceRegistry.value.toMutableMap()
-            m[deviceId] = updated
-            sharedDeviceRegistry.value = m
-        }
-
+        cacheDevice(deviceId) { it.copy(latestCompletionAlert = alert) }
         try {
-            firestore?.collection(COLLECTION_DEVICES)
-                ?.document(deviceId)
-                ?.update("latestCompletionAlert", alert)
-                ?.await()
-
-            val log = CareLogEntry(
-                id = "log_${System.currentTimeMillis()}",
-                deviceId = deviceId,
-                eventType = "MEDICINE",
-                title = "تم تأكيد الإنجاز",
-                details = taskTitle,
-                timestamp = System.currentTimeMillis()
+            deviceDoc(deviceId)?.update("latestCompletionAlert", alert)?.await()
+            publishLogEntry(
+                CareLogEntry(
+                    deviceId = deviceId,
+                    eventType = "MEDICINE",
+                    title = "تم تأكيد الإنجاز",
+                    details = taskTitle
+                )
             )
-            firestore?.collection(COLLECTION_LOGS)?.document(log.id)?.set(log.toMap())
             Result.success(Unit)
         } catch (e: Exception) {
-            Log.e("CareMonitorDevice", "Error notifying completion", e)
-            Result.success(Unit)
+            Log.e(TAG, "Error notifying completion", e)
+            Result.failure(e)
         }
     }
 
-    /**
-     * Target device listens in real-time to its own document in Firestore.
-     */
+    suspend fun clearCompletionAlert(deviceId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        cacheDevice(deviceId) { it.copy(latestCompletionAlert = null) }
+        try {
+            deviceDoc(deviceId)?.update("latestCompletionAlert", null)?.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // ---------------------------------------------------------------- devices
+
     fun observeTargetDevice(deviceId: String): Flow<CareDevice?> = callbackFlow {
         trySend(sharedDeviceRegistry.value[deviceId])
-
-        val db = firestore
         var registration: ListenerRegistration? = null
-
-        if (db != null && deviceId.isNotBlank()) {
-            try {
-                registration = db.collection(COLLECTION_DEVICES)
-                    .document(deviceId)
-                    .addSnapshotListener { snapshot, error ->
-                        if (error != null) {
-                            Log.w("CareMonitorDevice", "Snapshot error on target device: ${error.message}")
-                            return@addSnapshotListener
-                        }
-
-                        if (snapshot != null && snapshot.exists()) {
-                            val data = snapshot.data ?: emptyMap()
-                            val dev = CareDevice.fromMap(snapshot.id, data)
-                            val m = sharedDeviceRegistry.value.toMutableMap()
-                            m[deviceId] = dev
-                            sharedDeviceRegistry.value = m
-                            trySend(dev)
-                        }
-                    }
-            } catch (e: Exception) {
-                Log.e("CareMonitorDevice", "Could not attach target snapshot listener", e)
+        val ref = deviceDoc(deviceId)
+        if (ref != null && deviceId.isNotBlank()) {
+            registration = ref.addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.w(TAG, "Snapshot error on target device: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot != null && snapshot.exists()) {
+                    val dev = CareDevice.fromMap(snapshot.id, snapshot.data ?: emptyMap())
+                    val m = sharedDeviceRegistry.value.toMutableMap()
+                    m[deviceId] = dev
+                    sharedDeviceRegistry.value = m
+                    trySend(dev)
+                }
             }
         }
-
-        val localJob = CoroutineScope(Dispatchers.Default).launch {
-            sharedDeviceRegistry.collect { reg ->
-                reg[deviceId]?.let { trySend(it) }
-            }
-        }
-
-        awaitClose {
-            registration?.remove()
-            localJob.cancel()
-        }
+        awaitClose { registration?.remove() }
     }
 
-    /**
-     * Caregiver observes all devices paired with their account in real-time.
-     */
     fun observeMonitoredDevices(monitorUserId: String): Flow<List<CareDevice>> = callbackFlow {
         val db = firestore
         var registration: ListenerRegistration? = null
 
-        val filterLocal = {
-            sharedDeviceRegistry.value.values.filter {
-                it.pairedMonitorIds.contains(monitorUserId) || (it.ownerUserId == monitorUserId && monitorUserId.isNotBlank())
-            }.toList()
-        }
-
-        trySend(filterLocal())
-
         if (db != null && monitorUserId.isNotBlank()) {
-            try {
-                registration = db.collection(COLLECTION_DEVICES)
-                    .whereArrayContains("pairedMonitorIds", monitorUserId)
-                    .addSnapshotListener { snapshot, error ->
-                        if (error != null) {
-                            Log.w("CareMonitorDevice", "Monitored devices snapshot note: ${error.message}")
-                            trySend(filterLocal())
-                            return@addSnapshotListener
-                        }
-
-                        if (snapshot != null) {
-                            val devices = snapshot.documents.map { doc ->
-                                CareDevice.fromMap(doc.id, doc.data ?: emptyMap())
-                            }
-                            val m = sharedDeviceRegistry.value.toMutableMap()
-                            devices.forEach { m[it.deviceId] = it }
-                            sharedDeviceRegistry.value = m
-                            trySend(devices)
-                        }
+            registration = db.collection(COLLECTION_DEVICES)
+                .whereArrayContains("pairedMonitorIds", monitorUserId)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        Log.w(TAG, "Monitored devices snapshot note: ${error.message}")
+                        return@addSnapshotListener
                     }
-            } catch (e: Exception) {
-                Log.e("CareMonitorDevice", "Could not observe monitored devices", e)
-            }
+                    if (snapshot != null) {
+                        val devices = snapshot.documents.map { CareDevice.fromMap(it.id, it.data ?: emptyMap()) }
+                        val m = sharedDeviceRegistry.value.toMutableMap()
+                        devices.forEach { m[it.deviceId] = it }
+                        sharedDeviceRegistry.value = m
+                        trySend(devices)
+                    }
+                }
+        } else {
+            trySend(emptyList())
         }
-
-        val localJob = CoroutineScope(Dispatchers.Default).launch {
-            sharedDeviceRegistry.collect {
-                trySend(filterLocal())
-            }
-        }
-
-        awaitClose {
-            registration?.remove()
-            localJob.cancel()
-        }
+        awaitClose { registration?.remove() }
     }
 
-    /**
-     * Real-time telemetry sync from Target sensors to Firestore, including GPS location.
-     */
+    /** Telemetry from the target's sensors. */
     fun updateDeviceTelemetry(
         deviceId: String,
         currentDb: Int,
@@ -547,23 +516,19 @@ class DeviceRepository {
         latitude: Double = 0.0,
         longitude: Double = 0.0
     ) {
-        val current = sharedDeviceRegistry.value[deviceId] ?: return
-        val updated = current.copy(
-            currentDb = currentDb,
-            movementStatus = movementStatus,
-            isFallDetected = isFallDetected,
-            batteryLevel = batteryPct,
-            isCharging = isCharging,
-            latitude = if (latitude != 0.0) latitude else current.latitude,
-            longitude = if (longitude != 0.0) longitude else current.longitude,
-            lastHeartbeat = System.currentTimeMillis()
-        )
-
-        val map = sharedDeviceRegistry.value.toMutableMap()
-        map[deviceId] = updated
-        sharedDeviceRegistry.value = map
-
-        val db = firestore ?: return
+        cacheDevice(deviceId) { current ->
+            current.copy(
+                currentDb = currentDb,
+                movementStatus = movementStatus,
+                isFallDetected = isFallDetected,
+                batteryLevel = batteryPct,
+                isCharging = isCharging,
+                latitude = if (latitude != 0.0) latitude else current.latitude,
+                longitude = if (longitude != 0.0) longitude else current.longitude,
+                lastHeartbeat = System.currentTimeMillis()
+            )
+        }
+        val ref = deviceDoc(deviceId) ?: return
         ioScope.launch {
             try {
                 val updateFields = mutableMapOf<String, Any>(
@@ -572,188 +537,208 @@ class DeviceRepository {
                     "isFallDetected" to isFallDetected,
                     "batteryLevel" to batteryPct,
                     "isCharging" to isCharging,
+                    "isOnline" to true,
                     "lastHeartbeat" to System.currentTimeMillis()
                 )
                 if (latitude != 0.0 && longitude != 0.0) {
                     updateFields["latitude"] = latitude
                     updateFields["longitude"] = longitude
                 }
-                db.collection(COLLECTION_DEVICES)
-                    .document(deviceId)
-                    .update(updateFields)
-            } catch (_: Exception) {}
-        }
-    }
-
-    /**
-     * Updates patient/child display name from Caregiver dashboard.
-     */
-    suspend fun updatePatientDisplayName(deviceId: String, newName: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val current = sharedDeviceRegistry.value[deviceId]
-        if (current != null) {
-            val updated = current.copy(patientDisplayName = newName)
-            val m = sharedDeviceRegistry.value.toMutableMap()
-            m[deviceId] = updated
-            sharedDeviceRegistry.value = m
-        }
-
-        // 1. Direct REST update
-        FirebaseRestService.updatePatientDisplayName(deviceId, newName)
-
-        // 2. Also try Firestore SDK
-        try {
-            firestore?.collection(COLLECTION_DEVICES)
-                ?.document(deviceId)
-                ?.update("patientDisplayName", newName)
-                ?.await()
-        } catch (_: Exception) {}
-
-        // Add to logs
-        val log = CareLogEntry(
-            id = "log_${System.currentTimeMillis()}",
-            deviceId = deviceId,
-            eventType = "SETTINGS",
-            title = "تحديث اسم الرعاية",
-            details = "تم تحديد الاسم إلى: $newName",
-            timestamp = System.currentTimeMillis()
-        )
-        publishLogEntry(log)
-
-        Result.success(Unit)
-    }
-
-    /**
-     * Sends a reminder card (e.g. Water, Medicine, Walk) to target device.
-     */
-    suspend fun sendReminderCard(deviceId: String, card: CareReminderCard): Result<Unit> = withContext(Dispatchers.IO) {
-        val current = sharedDeviceRegistry.value[deviceId]
-        if (current != null) {
-            val updated = current.copy(activeReminderCard = card)
-            val m = sharedDeviceRegistry.value.toMutableMap()
-            m[deviceId] = updated
-            sharedDeviceRegistry.value = m
-        }
-
-        // 1. Direct REST update
-        FirebaseRestService.sendReminderCard(deviceId, card.title, card.message, card.emoji)
-
-        // 2. Firestore SDK
-        try {
-            firestore?.collection(COLLECTION_DEVICES)
-                ?.document(deviceId)
-                ?.update("activeReminderCard", card.toMap())
-                ?.await()
-        } catch (_: Exception) {}
-
-        // Add to logs
-        val log = CareLogEntry(
-            id = "log_${System.currentTimeMillis()}",
-            deviceId = deviceId,
-            eventType = "REMINDER",
-            title = "إرسال بطاقة تذكير: ${card.title}",
-            details = card.message,
-            timestamp = System.currentTimeMillis()
-        )
-        publishLogEntry(log)
-
-        Result.success(Unit)
-    }
-
-    /**
-     * Dismisses reminder card once acknowledged on target device.
-     */
-    suspend fun dismissReminderCard(deviceId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val current = sharedDeviceRegistry.value[deviceId]
-        if (current != null) {
-            val updated = current.copy(activeReminderCard = null)
-            val m = sharedDeviceRegistry.value.toMutableMap()
-            m[deviceId] = updated
-            sharedDeviceRegistry.value = m
-        }
-
-        try {
-            firestore?.collection(COLLECTION_DEVICES)
-                ?.document(deviceId)
-                ?.update("activeReminderCard", null)
-                ?.await()
-        } catch (_: Exception) {}
-
-        Result.success(Unit)
-    }
-
-    /**
-     * Switch device mode remotely (CHILD <-> ELDER).
-     */
-    suspend fun switchCareMode(deviceId: String, newMode: CareMode): Result<Unit> = withContext(Dispatchers.IO) {
-        val m = sharedDeviceRegistry.value.toMutableMap()
-        m[deviceId]?.let {
-            m[deviceId] = it.copy(mode = newMode)
-            sharedDeviceRegistry.value = m
-        }
-
-        val db = firestore
-        if (db != null) {
-            try {
-                db.collection(COLLECTION_DEVICES)
-                    .document(deviceId)
-                    .update("mode", newMode.name)
-                    .await()
+                ref.update(updateFields).await()
             } catch (e: Exception) {
-                Log.e("CareMonitorDevice", "Failed to switch mode in cloud", e)
+                Log.w(TAG, "Telemetry update failed: ${e.message}")
             }
         }
-        Result.success(Unit)
     }
 
-    /**
-     * Unlink a target device from this caregiver.
-     */
+    suspend fun updatePatientDisplayName(deviceId: String, newName: String): Result<Unit> = withContext(Dispatchers.IO) {
+        cacheDevice(deviceId) { it.copy(patientDisplayName = newName) }
+        try {
+            deviceDoc(deviceId)?.update("patientDisplayName", newName)?.await()
+            publishLogEntry(
+                CareLogEntry(
+                    deviceId = deviceId,
+                    eventType = "SETTINGS",
+                    title = "تحديث اسم الرعاية",
+                    details = "تم تحديد الاسم إلى: $newName"
+                )
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "updatePatientDisplayName failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendReminderCard(deviceId: String, card: CareReminderCard): Result<Unit> = withContext(Dispatchers.IO) {
+        cacheDevice(deviceId) { it.copy(activeReminderCard = card) }
+        try {
+            deviceDoc(deviceId)?.update("activeReminderCard", card.toMap())?.await()
+            publishLogEntry(
+                CareLogEntry(
+                    deviceId = deviceId,
+                    eventType = "REMINDER",
+                    title = "إرسال بطاقة تذكير: ${card.title}",
+                    details = card.message
+                )
+            )
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "sendReminderCard failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun dismissReminderCard(deviceId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        cacheDevice(deviceId) { it.copy(activeReminderCard = null) }
+        try {
+            deviceDoc(deviceId)?.update("activeReminderCard", null)?.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun switchCareMode(deviceId: String, newMode: CareMode): Result<Unit> = withContext(Dispatchers.IO) {
+        cacheDevice(deviceId) { it.copy(mode = newMode) }
+        try {
+            deviceDoc(deviceId)?.update("mode", newMode.name)?.await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to switch mode in cloud", e)
+            Result.failure(e)
+        }
+    }
+
+    /** Caregiver removes only itself from a device. */
     suspend fun unlinkDevice(deviceId: String, monitorUserId: String): Result<Unit> = withContext(Dispatchers.IO) {
         val m = sharedDeviceRegistry.value.toMutableMap()
-        m[deviceId]?.let {
-            m[deviceId] = it.copy(pairedMonitorIds = it.pairedMonitorIds - monitorUserId)
-            sharedDeviceRegistry.value = m
-        }
-
-        val db = firestore
-        if (db != null) {
-            try {
-                db.collection(COLLECTION_DEVICES)
-                    .document(deviceId)
-                    .update("pairedMonitorIds", FieldValue.arrayRemove(monitorUserId))
-                    .await()
-            } catch (e: Exception) {
-                Log.e("CareMonitorDevice", "Failed to unlink device in cloud", e)
+        m.remove(deviceId)
+        sharedDeviceRegistry.value = m
+        try {
+            val ref = deviceDoc(deviceId) ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+            val snap = ref.get().await()
+            val dev = CareDevice.fromMap(deviceId, snap.data ?: emptyMap())
+            val updates = mutableMapOf<String, Any>(
+                "pairedMonitorIds" to FieldValue.arrayRemove(monitorUserId),
+                "memberEmails.$monitorUserId" to FieldValue.delete()
+            )
+            if (dev.ownerUserId == monitorUserId) {
+                // Hand ownership to the next caregiver, if any.
+                updates["ownerUserId"] = dev.pairedMonitorIds.firstOrNull { it != monitorUserId } ?: ""
             }
+            ref.update(updates).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to unlink device in cloud", e)
+            Result.failure(e)
+        }
+    }
+
+    // ------------------------------------------------------------------- team
+
+    fun observeTeam(deviceId: String): Flow<List<CaregiverMember>> = callbackFlow {
+        var reg: ListenerRegistration? = null
+        val col = sub(deviceId, SUB_TEAM)
+        if (col != null && deviceId.isNotBlank()) {
+            reg = col.addSnapshotListener { snap, err ->
+                if (err != null) {
+                    Log.w(TAG, "Team listener warning: ${err.message}")
+                    return@addSnapshotListener
+                }
+                trySend(snap?.documents?.map { CaregiverMember.fromMap(it.id, it.data ?: emptyMap()) } ?: emptyList())
+            }
+        } else {
+            trySend(emptyList())
+        }
+        awaitClose { reg?.remove() }
+    }
+
+    /**
+     * Owner assigns a role, permissions, and access duration to a caregiver who has
+     * already paired with the device.
+     */
+    suspend fun saveTeamMember(deviceId: String, member: CaregiverMember): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val ref = deviceDoc(deviceId) ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+            ref.collection(SUB_TEAM).document(member.userId).set(member.toMap()).await()
+            ref.update("memberExpiry.${member.userId}", member.expiresAt).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "saveTeamMember failed", e)
+            Result.failure(e)
+        }
+    }
+
+    /** Owner removes a caregiver's role and access. */
+    suspend fun removeTeamMember(deviceId: String, memberUid: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val ref = deviceDoc(deviceId) ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+            ref.collection(SUB_TEAM).document(memberUid).delete().await()
+            ref.update(
+                mapOf(
+                    "pairedMonitorIds" to FieldValue.arrayRemove(memberUid),
+                    "memberEmails.$memberUid" to FieldValue.delete(),
+                    "memberExpiry.$memberUid" to FieldValue.delete()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "removeTeamMember failed", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Run by the owner's app: removes caregivers whose access duration has passed.
+     * The security rules already block their reads; this also hides the device from them.
+     */
+    suspend fun removeExpiredMembers(device: CareDevice): Result<Unit> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val expired = device.memberExpiry.filter { (uid, exp) ->
+            exp in 1 until now && uid != device.ownerUserId && uid in device.pairedMonitorIds
+        }.keys
+        if (expired.isEmpty()) return@withContext Result.success(Unit)
+        for (uid in expired) {
+            removeTeamMember(device.deviceId, uid)
         }
         Result.success(Unit)
     }
 
-    /**
-     * Erases all user records and devices in Firestore (Google Play & Privacy compliance).
-     */
+    // ---------------------------------------------------------------- privacy
+
+    /** Erases the caregiver's devices (as owner) or unlinks from shared ones. */
     suspend fun deleteAllUserData(monitorUserId: String): Result<Unit> = withContext(Dispatchers.IO) {
         sharedDeviceRegistry.value = emptyMap()
-        val db = firestore
-        if (db != null && monitorUserId.isNotBlank()) {
-            try {
-                val snap = db.collection(COLLECTION_DEVICES)
-                    .whereArrayContains("pairedMonitorIds", monitorUserId)
-                    .get()
-                    .await()
-
-                for (doc in snap.documents) {
-                    val dev = CareDevice.fromMap(doc.id, doc.data ?: emptyMap())
-                    if (dev.ownerUserId == monitorUserId || dev.pairedMonitorIds.size <= 1) {
-                        doc.reference.delete().await()
-                    } else {
-                        doc.reference.update("pairedMonitorIds", FieldValue.arrayRemove(monitorUserId)).await()
+        sharedMessagesRegistry.value = emptyMap()
+        sharedLogsRegistry.value = emptyMap()
+        val db = firestore ?: return@withContext Result.success(Unit)
+        if (monitorUserId.isBlank()) return@withContext Result.success(Unit)
+        try {
+            val snap = db.collection(COLLECTION_DEVICES)
+                .whereArrayContains("pairedMonitorIds", monitorUserId)
+                .get()
+                .await()
+            for (doc in snap.documents) {
+                val dev = CareDevice.fromMap(doc.id, doc.data ?: emptyMap())
+                if (dev.ownerUserId == monitorUserId) {
+                    for (subName in listOf(SUB_MESSAGES, SUB_LOGS, SUB_MEDICINES, SUB_TEAM, SUB_REQUESTS)) {
+                        try {
+                            val items = doc.reference.collection(subName).get().await()
+                            items.documents.forEach { it.reference.delete().await() }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Could not clear $subName: ${e.message}")
+                        }
                     }
+                    doc.reference.delete().await()
+                } else {
+                    unlinkDevice(doc.id, monitorUserId)
                 }
-            } catch (e: Exception) {
-                Log.e("CareMonitorDevice", "Error during deleteAllUserData", e)
             }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error during deleteAllUserData", e)
+            Result.failure(e)
         }
-        Result.success(Unit)
     }
 }

@@ -118,6 +118,20 @@ class UserPreferencesRepository(context: Context) {
         }
     }
 
+    /** The target's device id is its Firebase Auth (anonymous) uid. */
+    fun setTargetDeviceId(id: String) {
+        if (id.isBlank() || id == _targetDeviceId.value) return
+        prefs.edit().putString(KEY_DEVICE_ID, id).apply()
+        _targetDeviceId.value = id
+    }
+
+    /** Whether the person using the target phone agreed to monitoring on this phone. */
+    fun hasMonitoringConsent(): Boolean = prefs.getBoolean(KEY_MONITORING_CONSENT, false)
+
+    fun setMonitoringConsent(granted: Boolean) {
+        prefs.edit().putBoolean(KEY_MONITORING_CONSENT, granted).apply()
+    }
+
     private fun getOrCreateDeviceId(): String {
         var id = prefs.getString(KEY_DEVICE_ID, null)
         if (id == null) {
@@ -182,6 +196,7 @@ class UserPreferencesRepository(context: Context) {
         private const val KEY_LANGUAGE = "key_app_language"
         private const val KEY_CARE_MODE = "key_care_mode"
         private const val KEY_DEVICE_ID = "key_device_id"
+        private const val KEY_MONITORING_CONSENT = "key_monitoring_consent"
         private const val KEY_CAREGIVER_ID = "key_caregiver_id"
         private const val KEY_PAIRED_DEVICE_IDS = "key_paired_device_ids"
         private const val KEY_TARGET_IS_PAIRED = "key_target_is_paired"

@@ -9,6 +9,11 @@ class CareApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         initFirebaseSafely()
+        try {
+            if (FirebaseApp.getApps(this).isNotEmpty()) AppCheckInstaller.install()
+        } catch (e: Exception) {
+            Log.e("CareApplication", "Could not install App Check", e)
+        }
     }
 
     private fun initFirebaseSafely() {

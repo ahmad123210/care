@@ -15,6 +15,7 @@ import com.example.data.model.CareReminderCard
 import com.example.data.model.CaregiverMember
 import com.example.data.model.CaregiverRole
 import com.example.data.model.MedicineSchedule
+import com.example.data.model.PairRequest
 import com.example.data.model.QuickRequestType
 import com.example.data.model.UserSession
 import com.example.data.preferences.UserPreferencesRepository
@@ -47,6 +48,8 @@ data class CareUiState(
     val targetCodeSecondsRemaining: Int = 0,
     val isTargetLoading: Boolean = false,
     val targetErrorMessage: String? = null,
+    val needsMonitoringConsent: Boolean = false,
+    val pendingPairRequests: List<PairRequest> = emptyList(),
 
     // Monitor State
     val monitoredDevices: List<CareDevice> = emptyList(),
@@ -74,6 +77,7 @@ data class CareUiState(
     // Care Team & Roles
     val careTeam: List<CaregiverMember> = emptyList(),
     val showAddMemberDialog: Boolean = false,
+    val infoMessage: String? = null,
 
     // Event Logs & Timeline
     val logs: List<CareLogEntry> = emptyList(),
@@ -129,7 +133,9 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 name = savedPatientName.ifBlank { if (userPrefs.currentMode.value == CareMode.CHILD) "الطفل" else "المريض" },
                 isMonitoringActive = true
             ),
-            session = if (savedSession.isAuthenticated) savedSession else authRepo.sessionState.value,
+            // The Firebase Auth SDK session is the source of truth; Firestore requests use it.
+            session = authRepo.sessionState.value,
+            needsMonitoringConsent = !userPrefs.hasMonitoringConsent(),
             isTargetPaired = savedIsTargetPaired,
             selectedMonitorDeviceId = savedSelectedDev
         )
@@ -144,6 +150,8 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
     private var observeMedicinesJob: Job? = null
     private var observeLogsJob: Job? = null
     private var voiceTimerJob: Job? = null
+    private var observePairRequestsJob: Job? = null
+    private var observeTeamJob: Job? = null
     private var lastPlayedIntercomTimestamp = System.currentTimeMillis()
 
     init {
@@ -161,7 +169,6 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 when (role) {
                     AppRole.TARGET -> {
                         initTargetDevice()
-                        startObservingDeviceData(userPrefs.targetDeviceId.value)
                     }
                     AppRole.MONITOR -> {
                         val currentSession = _uiState.value.session
@@ -189,13 +196,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Resume initial monitoring if already signed in or target role selected
-        if (savedRole == AppRole.TARGET) {
-            initTargetDevice()
-            startObservingDeviceData(userPrefs.targetDeviceId.value)
-        } else if (savedRole == AppRole.MONITOR && savedSession.isAuthenticated) {
-            startObservingMonitoredDevices(savedSession.userId)
-        }
+        // The role collector above resumes monitoring for the saved role.
 
         // Setup Speech Recognition Helper
         speechHelper = SpeechRecognitionHelper(application) { recognizedRequest ->
@@ -289,6 +290,12 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
         }
         _uiState.value = _uiState.value.copy(selectedMonitorDeviceId = deviceId)
         startObservingDeviceData(deviceId)
+        observeTeamJob?.cancel()
+        observeTeamJob = viewModelScope.launch {
+            deviceRepo.observeTeam(deviceId).collectLatest { team ->
+                _uiState.value = _uiState.value.copy(careTeam = team)
+            }
+        }
     }
 
     // --- Caregiver Real Authentication (Email & Google) with Auto-Login ---
@@ -391,12 +398,65 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Target Device Actions & Sensor Monitoring ---
 
+    /** The person using the target phone agrees to monitoring on this phone. */
+    fun grantMonitoringConsent() {
+        userPrefs.setMonitoringConsent(true)
+        _uiState.value = _uiState.value.copy(needsMonitoringConsent = false)
+        if (_uiState.value.currentRole == AppRole.TARGET) initTargetDevice()
+    }
+
+    fun declineMonitoringConsent() {
+        userPrefs.setMonitoringConsent(false)
+        resetRole()
+    }
+
+    fun approvePairRequest(request: PairRequest) {
+        val devId = userPrefs.targetDeviceId.value
+        viewModelScope.launch {
+            deviceRepo.approvePairRequest(devId, request).onFailure { err ->
+                _uiState.value = _uiState.value.copy(targetErrorMessage = "تعذرت الموافقة: ${err.localizedMessage}")
+            }
+        }
+    }
+
+    fun rejectPairRequest(request: PairRequest) {
+        val devId = userPrefs.targetDeviceId.value
+        viewModelScope.launch { deviceRepo.rejectPairRequest(devId, request) }
+    }
+
     fun initTargetDevice() {
-        val deviceId = userPrefs.targetDeviceId.value
         val mode = userPrefs.currentMode.value
+        if (!userPrefs.hasMonitoringConsent()) {
+            _uiState.value = _uiState.value.copy(needsMonitoringConsent = true)
+            return
+        }
 
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isTargetLoading = true, targetErrorMessage = null)
+            val identity = authRepo.ensureDeviceIdentity()
+            val deviceId = identity.getOrElse { err ->
+                _uiState.value = _uiState.value.copy(
+                    isTargetLoading = false,
+                    targetErrorMessage = err.localizedMessage ?: "تعذر إنشاء هوية للجهاز"
+                )
+                return@launch
+            }
+            if (deviceId != userPrefs.targetDeviceId.value) {
+                // New identity: pairings made with the old local id no longer apply.
+                userPrefs.setTargetPaired(false)
+                _uiState.value = _uiState.value.copy(isTargetPaired = false)
+            }
+            userPrefs.setTargetDeviceId(deviceId)
+            _uiState.value = _uiState.value.copy(targetDeviceId = deviceId)
+            startObservingDeviceData(deviceId)
+
+            observePairRequestsJob?.cancel()
+            observePairRequestsJob = launch {
+                deviceRepo.observePairRequests(deviceId).collectLatest { requests ->
+                    _uiState.value = _uiState.value.copy(pendingPairRequests = requests)
+                }
+            }
+
             val result = deviceRepo.registerTargetDevice(deviceId, mode)
 
             result.onSuccess { dev ->
@@ -861,14 +921,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissCompletionAlert(deviceId: String) {
         viewModelScope.launch {
-            try {
-                DeviceRepository.sharedDeviceRegistry.value[deviceId]?.let { dev ->
-                    val updated = dev.copy(latestCompletionAlert = null)
-                    val m = DeviceRepository.sharedDeviceRegistry.value.toMutableMap()
-                    m[deviceId] = updated
-                    DeviceRepository.sharedDeviceRegistry.value = m
-                }
-            } catch (_: Exception) {}
+            deviceRepo.clearCompletionAlert(deviceId)
         }
     }
 
@@ -878,13 +931,35 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(showAddMemberDialog = show)
     }
 
+    /**
+     * Assigns a role and access duration to a caregiver who already paired with the
+     * selected device (invite: share the pairing code shown on the target phone).
+     */
     fun addCareTeamMember(email: String, role: CaregiverRole, durationHours: Int) {
         if (email.isBlank()) return
+        val devId = _uiState.value.selectedMonitorDeviceId
+        val device = _uiState.value.monitoredDevices.firstOrNull { it.deviceId == devId } ?: return
+        val myUid = _uiState.value.session.userId
+        if (device.ownerUserId != myUid) {
+            _uiState.value = _uiState.value.copy(
+                showAddMemberDialog = false,
+                infoMessage = "الراعي الأساسي فقط يستطيع تعديل فريق الرعاية"
+            )
+            return
+        }
+        val memberUid = device.memberEmails.entries
+            .firstOrNull { it.value.equals(email.trim(), ignoreCase = true) }?.key
+        if (memberUid == null) {
+            _uiState.value = _uiState.value.copy(
+                showAddMemberDialog = false,
+                infoMessage = "اطلب من ${email.trim()} الاقتران أولاً باستخدام الرمز الظاهر على هاتف الطفل أو المريض، ثم حدّد دوره هنا"
+            )
+            return
+        }
         val expiresAt = if (durationHours > 0) System.currentTimeMillis() + (durationHours * 3600 * 1000L) else 0L
-
         val member = CaregiverMember(
-            userId = "usr_${System.currentTimeMillis()}",
-            email = email,
+            userId = memberUid,
+            email = email.trim(),
             role = role,
             durationHours = durationHours,
             expiresAt = expiresAt,
@@ -892,17 +967,23 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             canTakeSnapshot = role != CaregiverRole.VISITOR,
             canChangeSettings = role == CaregiverRole.OWNER || role == CaregiverRole.NURSE
         )
-
-        _uiState.value = _uiState.value.copy(
-            careTeam = _uiState.value.careTeam + member,
-            showAddMemberDialog = false
-        )
+        viewModelScope.launch {
+            val res = deviceRepo.saveTeamMember(devId, member)
+            _uiState.value = _uiState.value.copy(
+                showAddMemberDialog = false,
+                infoMessage = if (res.isSuccess) "تم حفظ دور ${member.email}" else "تعذر حفظ العضو: ${res.exceptionOrNull()?.localizedMessage}"
+            )
+        }
     }
 
     fun removeCareTeamMember(userId: String) {
-        _uiState.value = _uiState.value.copy(
-            careTeam = _uiState.value.careTeam.filterNot { it.userId == userId }
-        )
+        val devId = _uiState.value.selectedMonitorDeviceId
+        if (devId.isBlank()) return
+        viewModelScope.launch { deviceRepo.removeTeamMember(devId, userId) }
+    }
+
+    fun dismissInfoMessage() {
+        _uiState.value = _uiState.value.copy(infoMessage = null)
     }
 
     // --- Voice Command Toggle ---
@@ -926,8 +1007,16 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             deviceRepo.observeMonitoredDevices(monitorId).collectLatest { list ->
                 _uiState.value = _uiState.value.copy(monitoredDevices = list)
 
-                if (_uiState.value.selectedMonitorDeviceId.isBlank() && list.isNotEmpty()) {
+                // As owner, remove caregivers whose access duration has passed.
+                list.filter { it.ownerUserId == monitorId }.forEach { dev ->
+                    launch { deviceRepo.removeExpiredMembers(dev) }
+                }
+
+                val selected = _uiState.value.selectedMonitorDeviceId
+                if (list.isNotEmpty() && list.none { it.deviceId == selected }) {
                     selectMonitorDevice(list.first().deviceId)
+                } else if (selected.isNotBlank() && observeMessagesJob?.isActive != true) {
+                    selectMonitorDevice(selected)
                 }
 
                 // Check for active alerts (crying or fall)
@@ -980,14 +1069,14 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.value = _uiState.value.copy(isPairingLoading = true, pairingErrorMessage = null)
             val result = deviceRepo.pairWithCode(currentUserId, cleanCode, nickname)
 
-            result.onSuccess { dev ->
-                userPrefs.addPairedDeviceId(dev.deviceId)
+            result.onSuccess { targetId ->
+                userPrefs.addPairedDeviceId(targetId)
                 _uiState.value = _uiState.value.copy(
                     isPairingLoading = false,
                     showPairDialog = false,
-                    pairingSuccessMessage = "تم ربط جهاز الرعاية بنجاح!"
+                    infoMessage = "تم إرسال طلب الاقتران. وافق عليه من هاتف الطفل أو المريض، وسيظهر الجهاز هنا تلقائياً.",
+                    pairingSuccessMessage = "تم إرسال طلب الاقتران. وافق عليه من هاتف الطفل أو المريض، وسيظهر الجهاز هنا تلقائياً."
                 )
-                selectMonitorDevice(dev.deviceId)
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isPairingLoading = false,

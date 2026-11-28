@@ -1,11 +1,161 @@
 rules_version = '2';
+
+// Care Monitor security rules.
+//
+// Data model
+//   devices/{deviceId}                 deviceId == Firebase Auth uid of the target phone (anonymous auth)
+//   devices/{deviceId}/pairRequests/{monitorUid}
+//   devices/{deviceId}/messages/{id}
+//   devices/{deviceId}/logs/{id}
+//   devices/{deviceId}/medicines/{id}
+//   devices/{deviceId}/team/{memberUid}
+//   pairing_codes/{code}               short-lived 6-digit codes, readable only by exact id
+//   users/{uid}                        per-user data (FCM tokens)
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Allow full read/write for all care monitor collections to ensure instant cloud sync
-    // between Monitor, Patient, and Child devices without permission drop.
-    match /{document=**} {
-      allow read, write: if true;
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function nowMs() { return request.time.toMillis(); }
+
+    function deviceData(deviceId) {
+      return get(/databases/$(database)/documents/devices/$(deviceId)).data;
+    }
+    function teamPath(deviceId, memberUid) {
+      return /databases/$(database)/documents/devices/$(deviceId)/team/$(memberUid);
+    }
+
+    function isTarget(deviceId) { return signedIn() && uid() == deviceId; }
+    function isOwner(deviceId) {
+      return signedIn() && deviceData(deviceId).get('ownerUserId', '') == uid();
+    }
+    // A caregiver whose access has not expired. The owner never expires.
+    // Expiry lives on the device document (memberExpiry: {uid: millis, 0 = never})
+    // so that it can be checked inside collection queries.
+    function activeIn(dev) {
+      return signedIn()
+        && uid() in dev.get('pairedMonitorIds', [])
+        && (dev.get('ownerUserId', '') == uid()
+            || dev.get('memberExpiry', {}).get(uid(), 0) == 0
+            || dev.get('memberExpiry', {}).get(uid(), 0) > nowMs());
+    }
+    function isActiveMember(deviceId) { return activeIn(deviceData(deviceId)); }
+    function memberCan(deviceId, perm, defaultValue) {
+      let tp = teamPath(deviceId, uid());
+      return isOwner(deviceId)
+        || (isActiveMember(deviceId)
+            && (exists(tp) ? get(tp).data.get(perm, defaultValue) == true : defaultValue));
+    }
+    function canSee(deviceId) { return isTarget(deviceId) || isActiveMember(deviceId); }
+    function onlyChanges(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    // ---------------------------------------------------------------- devices
+    match /devices/{deviceId} {
+      // Single reads also check the caregiver's access expiry.
+      allow get: if isTarget(deviceId) || activeIn(resource.data);
+      // Monitors list devices with `where pairedMonitorIds array-contains uid`.
+      // Expired caregivers are removed from pairedMonitorIds by the owner's app.
+      allow list: if signedIn() && uid() in resource.data.get('pairedMonitorIds', []);
+
+      // A target creates its own document and cannot pre-seed caregivers.
+      allow create: if isTarget(deviceId)
+        && request.resource.data.get('pairedMonitorIds', []).size() == 0;
+
+      allow update: if isTarget(deviceId)
+        // Day-to-day caregiver actions.
+        || (activeIn(resource.data) && onlyChanges([
+              'activeReminderCard', 'activeRequest', 'latestCompletionAlert',
+              'liveIntercomAudio', 'liveIntercomSender', 'liveIntercomTimestamp',
+              'liveIntercomUrl']))
+        // Settings, for the owner or members allowed to change settings.
+        || (memberCan(deviceId, 'canChangeSettings', false) && onlyChanges([
+              'name', 'patientDisplayName', 'mode', 'soundThresholdDb',
+              'quietHoursStart', 'quietHoursEnd', 'isMonitoringActive',
+              'geofenceLat', 'geofenceLng', 'geofenceRadiusM']))
+        // The owner manages access durations and can remove (never add) caregivers.
+        || (isOwner(deviceId)
+            && onlyChanges(['pairedMonitorIds', 'memberEmails', 'memberExpiry'])
+            && resource.data.get('pairedMonitorIds', []).hasAll(
+                 request.resource.data.get('pairedMonitorIds', []))
+            && uid() in request.resource.data.get('pairedMonitorIds', []))
+        // A caregiver can always remove only themselves.
+        || (signedIn() && uid() in resource.data.get('pairedMonitorIds', [])
+            && onlyChanges(['pairedMonitorIds', 'memberEmails', 'ownerUserId'])
+            && request.resource.data.pairedMonitorIds
+               == resource.data.pairedMonitorIds.removeAll([uid()])
+            && !(uid() in request.resource.data.get('memberEmails', {}))
+            && request.resource.data.get('ownerUserId', '') != uid());
+
+      allow delete: if isTarget(deviceId) || isOwner(deviceId);
+
+      // ---------------------------------------------------- pairing requests
+      match /pairRequests/{monitorUid} {
+        allow create: if signedIn()
+          && uid() == monitorUid
+          && request.auth.token.firebase.sign_in_provider != 'anonymous'
+          && request.resource.data.monitorUid == monitorUid
+          && exists(/databases/$(database)/documents/pairing_codes/$(request.resource.data.code))
+          && get(/databases/$(database)/documents/pairing_codes/$(request.resource.data.code)).data.deviceId == deviceId
+          && get(/databases/$(database)/documents/pairing_codes/$(request.resource.data.code)).data.expiresAt > nowMs();
+        allow read, delete: if isTarget(deviceId) || (signedIn() && uid() == monitorUid);
+      }
+
+      // ------------------------------------------------------------ messages
+      match /messages/{messageId} {
+        allow read: if canSee(deviceId);
+        allow create: if (isTarget(deviceId)
+              && request.resource.data.senderRole == 'PATIENT'
+              && request.resource.data.senderId == uid())
+          || (isActiveMember(deviceId)
+              && request.resource.data.senderRole == 'CAREGIVER'
+              && request.resource.data.senderId == uid());
+        allow update: if canSee(deviceId) && onlyChanges(['isRead']);
+        allow delete: if isTarget(deviceId) || isOwner(deviceId);
+      }
+
+      // ---------------------------------------------------------------- logs
+      match /logs/{logId} {
+        allow read: if canSee(deviceId);
+        allow create: if canSee(deviceId);
+        allow update: if false;
+        allow delete: if isTarget(deviceId) || isOwner(deviceId);
+      }
+
+      // ----------------------------------------------------------- medicines
+      match /medicines/{medId} {
+        allow read: if canSee(deviceId);
+        allow create, delete: if memberCan(deviceId, 'canEditMedicine', true);
+        allow update: if memberCan(deviceId, 'canEditMedicine', true)
+          || (isTarget(deviceId) && onlyChanges(['isTakenToday', 'lastTakenAt']));
+      }
+
+      // ---------------------------------------------------------------- team
+      match /team/{memberUid} {
+        allow read: if canSee(deviceId);
+        allow write: if isOwner(deviceId);
+      }
+    }
+
+    // ---------------------------------------------------------- pairing codes
+    match /pairing_codes/{code} {
+      // Readable only by exact id (no listing), by signed-in caregivers.
+      allow get: if signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous';
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.deviceId == uid()
+        && request.resource.data.expiresAt <= nowMs() + 15 * 60 * 1000;
+      allow delete: if signedIn() && resource.data.deviceId == uid();
+      allow update: if false;
+    }
+
+    // ------------------------------------------------------------------ users
+    match /users/{userId} {
+      allow read, write: if signedIn() && uid() == userId;
+      match /{sub=**} {
+        allow read, write: if signedIn() && uid() == userId;
+      }
     }
   }
 }
