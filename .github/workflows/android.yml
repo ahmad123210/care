@@ -22,8 +22,33 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Make gradlew executable
         run: chmod +x gradlew
+      - name: Add Firebase config from secrets (optional)
+        # Without one of these the APK builds but cannot reach Firebase.
+        # Add GOOGLE_SERVICES_JSON (the whole file), or FIREBASE_API_KEY,
+        # FIREBASE_PROJECT_ID and FIREBASE_APP_ID, under Settings > Secrets > Actions.
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "google-services.json written from secret"
+          else
+            echo "::warning::No GOOGLE_SERVICES_JSON secret: the APK will not connect to Firebase unless FIREBASE_* secrets are set"
+          fi
       - name: Build debug APK
+        env:
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
         run: ./gradlew --no-configuration-cache assembleDebug
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: care-debug-apk
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            wear/build/outputs/apk/debug/*.apk
+          retention-days: 30
       - name: Release shrinking (R8)
         run: ./gradlew --no-configuration-cache minifyReleaseWithR8
       - name: Unit tests

@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -95,9 +98,37 @@ fun ChildInteractionScreen(
     var isNightLightOn by remember { mutableStateOf(false) }
     var lastSentChildRequest by remember { mutableStateOf<String?>(null) }
     var isIntercomActive by remember { mutableStateOf(false) }
+    var lastSentAt by remember { mutableStateOf(0L) }
+    LaunchedEffect(lastSentAt) {
+        if (lastSentAt > 0L) {
+            kotlinx.coroutines.delay(4_000)
+            lastSentChildRequest = null
+        }
+    }
+
+    // Night light: a warm, bright screen that stays on, so the phone works as a lamp.
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(isNightLightOn) {
+        val window = (view.context as? android.app.Activity)?.window
+        view.keepScreenOn = isNightLightOn
+        window?.let {
+            val attrs = it.attributes
+            attrs.screenBrightness = if (isNightLightOn) 0.7f else android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            it.attributes = attrs
+        }
+        onDispose {
+            view.keepScreenOn = false
+            window?.let {
+                val attrs = it.attributes
+                attrs.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                it.attributes = attrs
+            }
+        }
+    }
 
     val childCards = listOf(
-        Triple(stringResource(R.string.child_want_parent), "❤️", QuickRequestType.SOS),
+        // "I want Mom / Dad" is a wish, not an emergency: it must not raise an SOS alarm.
+        Triple(stringResource(R.string.child_want_parent), "❤️", QuickRequestType.FAMILY),
         Triple(stringResource(R.string.child_milk_food), "🍼", QuickRequestType.FOOD),
         Triple(stringResource(R.string.child_water), "💧", QuickRequestType.WATER),
         Triple(stringResource(R.string.child_bathroom), "🚻", QuickRequestType.BATHROOM),
@@ -106,20 +137,21 @@ fun ChildInteractionScreen(
     )
 
     val currentDb = device?.currentDb ?: 32
-    val isCrying = currentDb > 65
+    val isCrying = currentDb > (device?.soundThresholdDb ?: 65)
 
-    val backgroundColor = if (isNightLightOn) Color(0xFFFFFBEB) else Color(0xFFF0FDF4)
+    val backgroundColor = if (isNightLightOn) Color(0xFFFFE8A3) else MaterialTheme.colorScheme.background
 
     Scaffold(
         topBar = {
             Surface(
-                color = Color.White,
+                color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .statusBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -145,7 +177,7 @@ fun ChildInteractionScreen(
                                 text = device?.effectiveDisplayName ?: stringResource(R.string.child_room),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF0F172A)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = if (isCrying) stringResource(R.string.crying_detected) else stringResource(R.string.room_quiet),
@@ -161,14 +193,14 @@ fun ChildInteractionScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .background(
-                                    if (isNightLightOn) Color(0xFFFDE047) else Color(0xFFF1F5F9),
+                                    if (isNightLightOn) Color(0xFFFDE047) else MaterialTheme.colorScheme.surfaceVariant,
                                     CircleShape
                                 )
                         ) {
                             Icon(
                                 imageVector = Icons.Default.LightMode,
                                 contentDescription = stringResource(R.string.night_light),
-                                tint = if (isNightLightOn) Color(0xFF854D0E) else Color(0xFF64748B)
+                                tint = if (isNightLightOn) Color(0xFF854D0E) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
@@ -178,7 +210,7 @@ fun ChildInteractionScreen(
                             Icon(
                                 imageVector = Icons.Default.Settings,
                                 contentDescription = stringResource(R.string.settings),
-                                tint = Color(0xFF64748B)
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -229,7 +261,7 @@ fun ChildInteractionScreen(
                 text = stringResource(R.string.child_what_to_say),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF0F172A),
+                color = if (isNightLightOn) Color(0xFF451A03) else MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.padding(bottom = 10.dp)
             )
 
@@ -244,14 +276,15 @@ fun ChildInteractionScreen(
                     Card(
                         onClick = {
                             lastSentChildRequest = title
+                            lastSentAt = System.currentTimeMillis()
                             onSendQuickRequest(reqType)
                         },
                         shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.5.dp, Color(0xFFBAE6FD)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(110.dp)
+                            .heightIn(min = 110.dp)
                     ) {
                         Column(
                             modifier = Modifier
@@ -266,7 +299,7 @@ fun ChildInteractionScreen(
                                 text = title,
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF0369A1),
+                                color = MaterialTheme.colorScheme.tertiary,
                                 textAlign = TextAlign.Center
                             )
                         }
@@ -277,7 +310,9 @@ fun ChildInteractionScreen(
             // Walkie-Talkie Direct Intercom button
             Button(
                 onClick = {
+                    // The state was never flipped before, so "end" never ran.
                     if (isIntercomActive) onStopLiveIntercom() else onStartLiveIntercom()
+                    isIntercomActive = !isIntercomActive
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isIntercomActive) Color(0xFFEF4444) else Color(0xFF0284C7)

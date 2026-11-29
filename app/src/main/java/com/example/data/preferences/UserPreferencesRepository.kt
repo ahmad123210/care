@@ -212,7 +212,31 @@ class UserPreferencesRepository(context: Context) {
         _isTargetPairedFlow.value = false
     }
 
+    // --- Display: text size and light/dark theme (per phone) ---
+
+    private val _textScaleFlow = MutableStateFlow(prefs.getFloat(KEY_TEXT_SCALE, 1f))
+    /** Extra text scale on top of the system font size (1.0, 1.15 or 1.3). */
+    val textScaleFlow: StateFlow<Float> = _textScaleFlow.asStateFlow()
+
+    fun setTextScale(scale: Float) {
+        val safe = scale.coerceIn(1f, 1.5f)
+        prefs.edit().putFloat(KEY_TEXT_SCALE, safe).apply()
+        _textScaleFlow.value = safe
+    }
+
+    private val _themeModeFlow = MutableStateFlow(
+        ThemeMode.entries.firstOrNull { it.name == prefs.getString(KEY_THEME_MODE, null) } ?: ThemeMode.SYSTEM
+    )
+    val themeModeFlow: StateFlow<ThemeMode> = _themeModeFlow.asStateFlow()
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+        _themeModeFlow.value = mode
+    }
+
     companion object {
+        private const val KEY_TEXT_SCALE = "key_text_scale"
+        private const val KEY_THEME_MODE = "key_theme_mode"
         private const val KEY_ROLE = "key_app_role"
         private const val KEY_LANGUAGE = "key_app_language"
         private const val KEY_CARE_MODE = "key_care_mode"
@@ -232,3 +256,6 @@ class UserPreferencesRepository(context: Context) {
         private const val KEY_LAST_SELECTED_DEV = "key_last_selected_dev"
     }
 }
+
+/** Light/dark choice; SYSTEM follows the phone setting. */
+enum class ThemeMode { SYSTEM, LIGHT, DARK }

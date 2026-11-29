@@ -86,7 +86,11 @@ fun TargetSettingsScreen(
     onPauseMonitoring: (Boolean) -> Unit,
     onPermissionsChanged: () -> Unit,
     onOpenPairing: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    textScale: Float = 1f,
+    themeMode: com.example.data.preferences.ThemeMode = com.example.data.preferences.ThemeMode.SYSTEM,
+    onTextScale: (Float) -> Unit = {},
+    onThemeMode: (com.example.data.preferences.ThemeMode) -> Unit = {}
 ) {
     Scaffold(
         topBar = {
@@ -110,6 +114,16 @@ fun TargetSettingsScreen(
         ) {
             if (!errorMessage.isNullOrBlank()) {
                 Text(errorMessage, color = MaterialTheme.colorScheme.error)
+            }
+
+            // Bigger text first: it is the setting older users need most.
+            SettingsCard(stringResource(R.string.display_settings)) {
+                com.example.ui.components.DisplaySettingsContent(
+                    textScale = textScale,
+                    themeMode = themeMode,
+                    onTextScale = onTextScale,
+                    onThemeMode = onThemeMode
+                )
             }
 
             PermissionsCard(onPermissionsChanged = onPermissionsChanged)

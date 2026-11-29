@@ -154,11 +154,11 @@ fun WhatsAppChatView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFFEFEAE2)) // Classic WhatsApp chat background
+            .background(MaterialTheme.colorScheme.background)
     ) {
         // WhatsApp Top Contact Bar
         Surface(
-            color = Color(0xFF008069), // Classic WhatsApp Teal/Green
+            color = com.example.ui.theme.CareTeal,
             shadowElevation = 3.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -197,7 +197,7 @@ fun WhatsAppChatView(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF25D366)) // Active Green dot
+                                .background(Color(0xFF34D399))
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
@@ -237,7 +237,7 @@ fun WhatsAppChatView(
                     contentAlignment = Alignment.Center
                 ) {
                     Surface(
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
                         shape = RoundedCornerShape(8.dp),
                         shadowElevation = 1.dp
                     ) {
@@ -245,7 +245,7 @@ fun WhatsAppChatView(
                             text = stringResource(R.string.today),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF54656F),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
                     }
@@ -299,11 +299,11 @@ fun WhatsAppChatView(
             OutlinedTextField(
                 value = textInput,
                 onValueChange = { textInput = it },
-                placeholder = { Text(stringResource(R.string.message_hint), color = Color(0xFF8696A0), fontSize = 15.sp) },
+                placeholder = { Text(stringResource(R.string.message_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 15.sp) },
                 shape = RoundedCornerShape(26.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White,
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                     focusedBorderColor = Color.Transparent,
                     unfocusedBorderColor = Color.Transparent
                 ),
@@ -325,7 +325,7 @@ fun WhatsAppChatView(
                 Icon(
                     imageVector = Icons.Default.AddPhotoAlternate,
                     contentDescription = stringResource(R.string.send_photo),
-                    tint = Color(0xFF00A884),
+                    tint = com.example.ui.theme.CareTeal,
                     modifier = Modifier.size(28.dp)
                 )
             }
@@ -336,7 +336,7 @@ fun WhatsAppChatView(
             if (textInput.isNotBlank()) {
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xFF00A884), // WhatsApp Send Button Green
+                    color = com.example.ui.theme.CareTeal, 
                     shadowElevation = 2.dp,
                     modifier = Modifier
                         .size(50.dp)
@@ -357,7 +357,7 @@ fun WhatsAppChatView(
             } else {
                 Surface(
                     shape = CircleShape,
-                    color = if (isRecording) Color(0xFFEF4444) else Color(0xFF00A884),
+                    color = if (isRecording) Color(0xFFEF4444) else com.example.ui.theme.CareTeal,
                     shadowElevation = 2.dp,
                     modifier = Modifier
                         .size(50.dp)
@@ -390,7 +390,7 @@ private fun WhatsAppMessageBubble(
     val timeFormat = SimpleDateFormat("hh:mm a", Locale.getDefault())
     val formattedTime = timeFormat.format(Date(message.timestamp))
 
-    val bubbleColor = if (isFromCaregiver) Color(0xFFE7FFDB) else Color.White
+    val bubbleColor = if (isFromCaregiver) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
     val bubbleShape = if (isFromCaregiver) {
         RoundedCornerShape(topStart = 16.dp, topEnd = 4.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
     } else {
@@ -470,7 +470,7 @@ private fun WhatsAppMessageBubble(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = Color(0xFF25D366), // WhatsApp Audio Green
+                            color = com.example.ui.theme.CareTeal,
                             modifier = Modifier.size(36.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -488,8 +488,8 @@ private fun WhatsAppMessageBubble(
                         Column(modifier = Modifier.weight(1f)) {
                             LinearProgressIndicator(
                                 progress = { if (isPlaying) 0.6f else 0f },
-                                color = Color(0xFF00A884),
-                                trackColor = Color(0xFFCBD5E1),
+                                color = com.example.ui.theme.CareTeal,
+                                trackColor = MaterialTheme.colorScheme.outlineVariant,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(4.dp)
@@ -498,7 +498,7 @@ private fun WhatsAppMessageBubble(
                             Text(
                                 text = stringResource(R.string.voice_message_len, "%d:%02d".format(message.audioDurationSeconds / 60, message.audioDurationSeconds % 60)),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF64748B),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 11.sp
                             )
                         }
@@ -507,7 +507,7 @@ private fun WhatsAppMessageBubble(
                     Text(
                         text = message.text,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF111B21),
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 15.sp,
                         lineHeight = 20.sp
                     )
@@ -524,7 +524,7 @@ private fun WhatsAppMessageBubble(
                         text = formattedTime,
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 10.sp,
-                        color = Color(0xFF667781)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (isFromCaregiver) {
                         Spacer(modifier = Modifier.width(4.dp))
