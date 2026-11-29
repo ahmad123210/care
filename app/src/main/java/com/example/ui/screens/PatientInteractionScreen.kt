@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.statusBarsPadding
+import com.example.ui.components.SosCountdownButton
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -110,6 +114,14 @@ fun PatientInteractionScreen(
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Quick Requests & Intercom, 1: WhatsApp Chat
     var lastSentRequest by remember { mutableStateOf<QuickRequestType?>(null) }
+    var lastSentAt by remember { mutableStateOf(0L) }
+    // The "sent" banner hides itself after a few seconds instead of staying forever.
+    LaunchedEffect(lastSentAt) {
+        if (lastSentAt > 0L) {
+            kotlinx.coroutines.delay(4_000)
+            lastSentRequest = null
+        }
+    }
     var isLiveIntercomActive by remember { mutableStateOf(false) }
 
     val pendingMedicine = medicines.firstOrNull { !it.isTakenToday }
@@ -138,7 +150,7 @@ fun PatientInteractionScreen(
                 )
 
                 NavigationBar(
-                    containerColor = Color.White,
+                    containerColor = MaterialTheme.colorScheme.surface,
                     tonalElevation = 6.dp
                 ) {
                     NavigationBarItem(
@@ -156,7 +168,7 @@ fun PatientInteractionScreen(
                 }
             }
         },
-        containerColor = Color(0xFFF8FAFC)
+        containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
         if (selectedTab == 1) {
             // Full WhatsApp Chat Screen for Patient
@@ -384,8 +396,21 @@ fun PatientInteractionScreen(
                     text = stringResource(R.string.tap_what_you_need),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1E293B),
+                    color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(bottom = 6.dp)
+                )
+
+                // Emergency gets its own large button with a 3-second cancel window,
+                // so it is easy to find and hard to press by mistake.
+                SosCountdownButton(
+                    label = QuickRequestType.SOS.title,
+                    hint = stringResource(R.string.sos_hint),
+                    onSend = {
+                        lastSentRequest = QuickRequestType.SOS
+                        lastSentAt = System.currentTimeMillis()
+                        onSendQuickRequest(QuickRequestType.SOS)
+                    },
+                    modifier = Modifier.padding(bottom = 10.dp)
                 )
 
                 LazyVerticalGrid(
@@ -395,11 +420,12 @@ fun PatientInteractionScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    items(QuickRequestType.values()) { request ->
+                    items(QuickRequestType.entries.filter { it != QuickRequestType.SOS }) { request ->
                         PatientRequestCard(
                             request = request,
                             onClick = {
                                 lastSentRequest = request
+                                lastSentAt = System.currentTimeMillis()
                                 onSendQuickRequest(request)
                             }
                         )
@@ -500,13 +526,14 @@ private fun PatientTopStatusBar(
     onOpenSettings: () -> Unit
 ) {
     Surface(
-        color = Color.White,
+        color = MaterialTheme.colorScheme.surface,
         shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
@@ -524,7 +551,7 @@ private fun PatientTopStatusBar(
                     text = deviceName,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF0F172A)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
 
@@ -541,7 +568,7 @@ private fun PatientTopStatusBar(
                     Icon(
                         imageVector = Icons.Default.Hearing,
                         contentDescription = stringResource(R.string.voice_commands),
-                        tint = if (isVoiceCommandActive) Color(0xFF10B981) else Color(0xFF64748B)
+                        tint = if (isVoiceCommandActive) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
@@ -550,7 +577,7 @@ private fun PatientTopStatusBar(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .background(Color(0xFFF1F5F9), RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Icon(
@@ -564,7 +591,7 @@ private fun PatientTopStatusBar(
                         text = "$batteryLevel%",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF334155)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                 }
 
@@ -572,12 +599,12 @@ private fun PatientTopStatusBar(
 
                 IconButton(
                     onClick = onOpenSettings,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Settings,
                         contentDescription = stringResource(R.string.settings),
-                        tint = Color(0xFF64748B)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -592,9 +619,9 @@ private fun PatientRequestCard(
 ) {
     val isSos = request == QuickRequestType.SOS
 
-    val backgroundColor = if (isSos) Color(0xFFFEE2E2) else Color.White
-    val borderColor = if (isSos) Color(0xFFEF4444) else Color(0xFFE2E8F0)
-    val textColor = if (isSos) Color(0xFF991B1B) else Color(0xFF1E293B)
+    val backgroundColor = if (isSos) Color(0xFFFEE2E2) else MaterialTheme.colorScheme.surface
+    val borderColor = if (isSos) Color(0xFFEF4444) else MaterialTheme.colorScheme.outlineVariant
+    val textColor = if (isSos) Color(0xFF991B1B) else MaterialTheme.colorScheme.onSurface
 
     Card(
         onClick = onClick,
@@ -604,7 +631,7 @@ private fun PatientRequestCard(
         elevation = CardDefaults.cardElevation(defaultElevation = if (isSos) 4.dp else 1.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .height(98.dp)
+            .heightIn(min = 104.dp)
             .testTag("patient_card_${request.name}")
     ) {
         Column(
@@ -614,7 +641,7 @@ private fun PatientRequestCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text(text = request.iconEmoji, fontSize = 30.sp)
+            Text(text = request.iconEmoji, fontSize = 34.sp)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = request.title,
@@ -622,7 +649,7 @@ private fun PatientRequestCard(
                 fontWeight = FontWeight.ExtraBold,
                 color = textColor,
                 textAlign = TextAlign.Center,
-                maxLines = 1
+                maxLines = 2
             )
         }
     }

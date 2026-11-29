@@ -873,6 +873,22 @@ class CareViewModel @Inject constructor(
         }
     }
 
+    fun deleteMedicine(medicine: MedicineSchedule) {
+        viewModelScope.launch {
+            val devId = medicine.deviceId.ifBlank { _uiState.value.selectedMonitorDeviceId }
+            val result = deviceRepo.deleteMedicine(devId, medicine.id)
+            if (result.isFailure) {
+                _uiState.value = _uiState.value.copy(
+                    infoMessage = str(R.string.medicine_delete_failed, result.exceptionOrNull()?.localizedMessage.orEmpty())
+                )
+            }
+        }
+    }
+
+    fun setTextScale(scale: Float) = userPrefs.setTextScale(scale)
+
+    fun setThemeMode(mode: com.example.data.preferences.ThemeMode) = userPrefs.setThemeMode(mode)
+
     fun acknowledgeMedicine(medicine: MedicineSchedule) {
         viewModelScope.launch {
             deviceRepo.markMedicineTaken(medicine.deviceId.ifBlank { userPrefs.targetDeviceId.value }, medicine.id)

@@ -110,6 +110,20 @@ import com.example.data.model.CaregiverMember
 import com.example.data.model.CaregiverRole
 import com.example.data.model.MedicineSchedule
 import com.example.ui.components.WhatsAppChatView
+import com.example.ui.components.ConfirmActionDialog
+import com.example.ui.components.DisplaySettingsDialog
+import com.example.ui.components.QuickActionTile
+import com.example.ui.components.StatusDot
+import com.example.ui.components.StatusPill
+import com.example.ui.components.rememberNow
+import com.example.ui.components.timeAgo
+import com.example.ui.theme.CareTheme
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.TextFields
 import com.example.util.NumberUtils
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -185,9 +199,16 @@ fun MonitorDashboardScreen(
     onDismissSummary: () -> Unit = {},
     onExportReport: () -> Unit = {},
     onRequestSnapshot: () -> Unit = {},
+    onDeleteMedicine: (MedicineSchedule) -> Unit = {},
+    textScale: Float = 1f,
+    themeMode: com.example.data.preferences.ThemeMode = com.example.data.preferences.ThemeMode.SYSTEM,
+    onTextScale: (Float) -> Unit = {},
+    onThemeMode: (com.example.data.preferences.ThemeMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var showDisplaySettings by remember { mutableStateOf(false) }
+    var showSignOutConfirm by remember { mutableStateOf(false) }
 
     val activeDeviceWithRequest = devices.firstOrNull { it.activeRequest != null && !it.activeRequest.isResolved }
     val activeDeviceWithCompletion = devices.firstOrNull { !it.latestCompletionAlert.isNullOrBlank() }
@@ -225,13 +246,21 @@ fun MonitorDashboardScreen(
                         onClick = { showMenu = true },
                         modifier = Modifier.testTag("monitor_more_menu_button")
                     ) {
-                        Icon(imageVector = Icons.Default.MoreVert, contentDescription = "Menu")
+                        Icon(imageVector = Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_options))
                     }
 
                     DropdownMenu(
                         expanded = showMenu,
                         onDismissRequest = { showMenu = false }
                     ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.display_settings)) },
+                            leadingIcon = { Icon(imageVector = Icons.Default.TextFields, contentDescription = null) },
+                            onClick = {
+                                showMenu = false
+                                showDisplaySettings = true
+                            }
+                        )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.select_role_title)) },
                             leadingIcon = { Icon(imageVector = Icons.Default.SwapHoriz, contentDescription = null) },
@@ -255,7 +284,7 @@ fun MonitorDashboardScreen(
                             leadingIcon = { Icon(imageVector = Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null) },
                             onClick = {
                                 showMenu = false
-                                onSignOut()
+                                showSignOutConfirm = true
                             }
                         )
                     }
@@ -298,7 +327,7 @@ fun MonitorDashboardScreen(
                     NavigationBarItem(
                         selected = activeTab == 3,
                         onClick = { onTabSelected(3) },
-                        icon = { Icon(imageVector = Icons.Default.PersonAdd, contentDescription = null) },
+                        icon = { Icon(imageVector = Icons.Default.Groups, contentDescription = null) },
                         label = { Text(stringResource(R.string.tab_team), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                     )
                     NavigationBarItem(
@@ -346,9 +375,12 @@ fun MonitorDashboardScreen(
                 activeDeviceWithRequest?.let { dev ->
                     val req = dev.activeRequest
                     if (req != null) {
+                        val isSos = req.type == "SOS"
+                        val st = CareTheme.status
+                        val bannerNow = rememberNow(15_000L)
                         Card(
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7)),
-                            border = BorderStroke(2.dp, Color(0xFFF59E0B)),
+                            colors = CardDefaults.cardColors(containerColor = if (isSos) st.dangerContainer else st.warningContainer),
+                            border = BorderStroke(2.dp, if (isSos) st.danger else st.warning),
                             shape = RoundedCornerShape(16.dp),
                             elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
                             modifier = Modifier
@@ -370,19 +402,20 @@ fun MonitorDashboardScreen(
                                             text = stringResource(R.string.live_request, req.title),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = Color(0xFF92400E)
+                                            color = if (isSos) st.onDangerContainer else st.onWarningContainer
                                         )
                                         Text(
-                                            text = "${dev.name} • ${req.details}",
+                                            text = "${dev.effectiveDisplayName} • ${timeAgo(req.timestamp, bannerNow)}",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFFB45309)
+                                            color = if (isSos) st.onDangerContainer else st.onWarningContainer
                                         )
                                     }
                                 }
                                 Button(
                                     onClick = { onResolveActiveRequest(dev.deviceId) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
-                                    shape = RoundedCornerShape(10.dp)
+                                    colors = ButtonDefaults.buttonColors(containerColor = CareTheme.status.success, contentColor = CareTheme.status.onSuccess),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("resolve_request_button")
                                 ) {
                                     Text(stringResource(R.string.request_handled), fontWeight = FontWeight.Bold)
                                 }
@@ -396,9 +429,9 @@ fun MonitorDashboardScreen(
             AnimatedVisibility(visible = activeDeviceWithCompletion != null) {
                 activeDeviceWithCompletion?.let { dev ->
                     Surface(
-                        color = Color(0xFFD1FAE5),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, Color(0xFF10B981)),
+                        color = CareTheme.status.successContainer,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, CareTheme.status.success),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 4.dp)
@@ -409,17 +442,17 @@ fun MonitorDashboardScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF059669), modifier = Modifier.size(20.dp))
+                                Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, tint = CareTheme.status.success, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "${dev.name}: ${dev.latestCompletionAlert}",
+                                    text = "${dev.effectiveDisplayName}: ${dev.latestCompletionAlert}",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF065F46)
+                                    color = CareTheme.status.onSuccessContainer
                                 )
                             }
-                            IconButton(onClick = { onDismissCompletionAlert(dev.deviceId) }, modifier = Modifier.size(22.dp)) {
-                                Icon(imageVector = Icons.Default.Close, contentDescription = null, tint = Color(0xFF065F46), modifier = Modifier.size(16.dp))
+                            IconButton(onClick = { onDismissCompletionAlert(dev.deviceId) }, modifier = Modifier.size(32.dp)) {
+                                Icon(imageVector = Icons.Default.Close, contentDescription = stringResource(R.string.dismiss), tint = CareTheme.status.onSuccessContainer, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -445,8 +478,8 @@ fun MonitorDashboardScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(text = alertMsg, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
                             }
-                            IconButton(onClick = onDismissAlert, modifier = Modifier.size(24.dp)) {
-                                Icon(imageVector = Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                            IconButton(onClick = onDismissAlert, modifier = Modifier.size(32.dp)) {
+                                Icon(imageVector = Icons.Default.Close, contentDescription = stringResource(R.string.dismiss), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -464,7 +497,9 @@ fun MonitorDashboardScreen(
                     onOpenPairDialog = onOpenPairDialog,
                     onOpenEditName = onOpenEditNameDialog,
                     onOpenSendReminder = onOpenSendReminderDialog,
-                    onStartLiveCall = onStartLiveCall
+                    onStartLiveCall = onStartLiveCall,
+                    onRequestSnapshot = onRequestSnapshot,
+                    onOpenChat = { onTabSelected(1) }
                 )
                 1 -> WhatsAppChatView(
                     targetName = selectedDevice?.effectiveDisplayName ?: stringResource(R.string.patient_device),
@@ -478,7 +513,7 @@ fun MonitorDashboardScreen(
                     onStopVoice = { onStopVoiceRecord(false) },
                     onPlayAudio = onPlayAudioMessage
                 )
-                2 -> MedicinesTabContent(medicines = medicines, onOpenAddMedicine = { onOpenAddMedicine(true) })
+                2 -> MedicinesTabContent(medicines = medicines, onOpenAddMedicine = { onOpenAddMedicine(true) }, onDeleteMedicine = onDeleteMedicine)
                 3 -> CareTeamTabContent(members = careTeam, onOpenAddMember = { onOpenAddMember(true) }, onRemoveMember = onRemoveMember)
                 4 -> Column(Modifier.fillMaxSize()) {
                     CareToolsRow(
@@ -492,6 +527,26 @@ fun MonitorDashboardScreen(
                 }
             }
         }
+    }
+
+    if (showDisplaySettings) {
+        DisplaySettingsDialog(
+            textScale = textScale,
+            themeMode = themeMode,
+            onTextScale = onTextScale,
+            onThemeMode = onThemeMode,
+            onDismiss = { showDisplaySettings = false }
+        )
+    }
+
+    if (showSignOutConfirm) {
+        ConfirmActionDialog(
+            title = stringResource(R.string.sign_out),
+            message = stringResource(R.string.sign_out_confirm_body),
+            confirmLabel = stringResource(R.string.sign_out),
+            onConfirm = onSignOut,
+            onDismiss = { showSignOutConfirm = false }
+        )
     }
 
     if (showPairDialog) {
@@ -539,7 +594,22 @@ fun MonitorDashboardScreen(
     }
 }
 
-// --- Tab 0: Live Devices with Real Audio Mic Level ---
+// --- Tab 0: Live Devices ---
+
+/** Online means the phone said so and sent a heartbeat in the last 2 minutes. */
+private fun CareDevice.isReallyOnline(now: Long): Boolean = isOnline && !isStale(now)
+
+/** Count of things that need the caregiver now on this device. */
+private fun CareDevice.attentionCount(now: Long): Int {
+    var n = 0
+    if (activeRequest != null && !activeRequest.isResolved) n++
+    if (isFallDetected) n++
+    if (isOutsideGeofence) n++
+    if (!missedMedicineAlert.isNullOrBlank()) n++
+    if (batteryLevel in 0..14 && !isCharging) n++
+    if (!isReallyOnline(now)) n++
+    return n
+}
 
 @Composable
 private fun LiveDevicesTabContent(
@@ -551,22 +621,41 @@ private fun LiveDevicesTabContent(
     onOpenPairDialog: () -> Unit,
     onOpenEditName: () -> Unit,
     onOpenSendReminder: () -> Unit,
-    onStartLiveCall: (String) -> Unit = {}
+    onStartLiveCall: (String) -> Unit = {},
+    onRequestSnapshot: () -> Unit = {},
+    onOpenChat: () -> Unit = {}
 ) {
     if (devices.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f), modifier = Modifier.size(80.dp)) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(96.dp)) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(imageVector = Icons.Default.Sensors, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
+                        Icon(imageVector = Icons.Default.Sensors, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(48.dp))
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
-                Text(text = stringResource(R.string.no_devices_yet), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(text = stringResource(R.string.no_devices_yet), style = MaterialTheme.typography.titleLarge)
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(text = stringResource(R.string.no_devices_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                Spacer(modifier = Modifier.height(16.dp))
+                // Three steps, so a first-time caregiver knows exactly what to do.
+                Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(R.string.onboard_step1, R.string.onboard_step2, R.string.onboard_step3).forEachIndexed { i, res ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text("${i + 1}", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Text(stringResource(res), style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(20.dp))
-                Button(onClick = onOpenPairDialog, shape = RoundedCornerShape(12.dp)) {
+                Button(onClick = onOpenPairDialog, shape = RoundedCornerShape(14.dp)) {
                     Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(stringResource(R.string.link_device_now))
@@ -574,13 +663,18 @@ private fun LiveDevicesTabContent(
             }
         }
     } else {
+        val now = rememberNow()
+        // Selecting a chip shows that person's card first; the others follow.
+        val ordered = remember(devices, selectedDeviceId) {
+            devices.sortedByDescending { it.deviceId == selectedDeviceId }
+        }
         Column(modifier = Modifier.fillMaxSize()) {
-            // Multi-device switcher chips
             if (devices.size > 1) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
                     devices.forEach { dev ->
@@ -588,6 +682,12 @@ private fun LiveDevicesTabContent(
                         FilterChip(
                             selected = isSelected,
                             onClick = { onSelectDevice(dev.deviceId) },
+                            leadingIcon = {
+                                StatusDot(
+                                    color = if (dev.isReallyOnline(now)) CareTheme.status.success else CareTheme.status.offline,
+                                    size = 8
+                                )
+                            },
                             label = { Text(dev.effectiveDisplayName, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) }
                         )
                     }
@@ -595,13 +695,15 @@ private fun LiveDevicesTabContent(
             }
 
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(devices, key = { it.deviceId }) { device ->
+                item(key = "overview") { OverviewCard(devices = devices, now = now) }
+                items(ordered, key = { it.deviceId }) { device ->
                     CareDeviceLiveCard(
                         device = device,
+                        now = now,
                         onSwitchMode = { newMode -> onSwitchMode(device.deviceId, newMode) },
                         onUnlink = { onUnlink(device.deviceId) },
                         onOpenEditName = {
@@ -612,9 +714,48 @@ private fun LiveDevicesTabContent(
                             onSelectDevice(device.deviceId)
                             onOpenSendReminder()
                         },
-                        onStartLiveCall = { onStartLiveCall(device.deviceId) }
+                        onStartLiveCall = { onStartLiveCall(device.deviceId) },
+                        onRequestSnapshot = {
+                            onSelectDevice(device.deviceId)
+                            onRequestSnapshot()
+                        },
+                        onOpenChat = {
+                            onSelectDevice(device.deviceId)
+                            onOpenChat()
+                        }
                     )
                 }
+            }
+        }
+    }
+}
+
+/** One line at the top: everything is fine, or how many things need attention. */
+@Composable
+private fun OverviewCard(devices: List<CareDevice>, now: Long) {
+    val status = CareTheme.status
+    val attention = devices.sumOf { it.attentionCount(now) }
+    val online = devices.count { it.isReallyOnline(now) }
+    val ok = attention == 0
+    Surface(
+        color = if (ok) status.successContainer else status.warningContainer,
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth().testTag("overview_card")
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (ok) "🌿" else "👀", fontSize = 28.sp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = if (ok) stringResource(R.string.overview_all_good) else stringResource(R.string.overview_attention, attention),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (ok) status.onSuccessContainer else status.onWarningContainer
+                )
+                Text(
+                    text = stringResource(R.string.overview_online, online, devices.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (ok) status.onSuccessContainer else status.onWarningContainer
+                )
             }
         }
     }
@@ -623,64 +764,129 @@ private fun LiveDevicesTabContent(
 @Composable
 private fun CareDeviceLiveCard(
     device: CareDevice,
+    now: Long,
     onSwitchMode: (CareMode) -> Unit,
     onUnlink: () -> Unit,
     onOpenEditName: () -> Unit,
     onOpenSendReminder: () -> Unit,
-    onStartLiveCall: () -> Unit = {}
+    onStartLiveCall: () -> Unit = {},
+    onRequestSnapshot: () -> Unit = {},
+    onOpenChat: () -> Unit = {}
 ) {
+    val status = CareTheme.status
+    val context = androidx.compose.ui.platform.LocalContext.current
     val isChild = device.mode == CareMode.CHILD
     val isLoudNoise = device.currentDb > device.soundThresholdDb
+    val online = device.isReallyOnline(now)
+    var showUnlinkConfirm by remember { mutableStateOf(false) }
+    var showMore by remember { mutableStateOf(false) }
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = if (device.isFallDetected) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.5.dp, if (device.isFallDetected) MaterialTheme.colorScheme.error else if (isLoudNoise) MaterialTheme.colorScheme.error.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(
+            if (device.isFallDetected || isLoudNoise) 2.dp else 1.dp,
+            when {
+                device.isFallDetected -> MaterialTheme.colorScheme.error
+                isLoudNoise -> MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        modifier = Modifier.fillMaxWidth().testTag("device_card_${device.deviceId}")
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(shape = CircleShape, color = if (isChild) Color(0xFFE0F2FE) else Color(0xFFFEF3C7), modifier = Modifier.size(44.dp)) {
+            // Header: avatar, name, mode, battery, more menu
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isChild) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.15f) else MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f),
+                        modifier = Modifier.size(52.dp)
+                    ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(imageVector = if (isChild) Icons.Default.BabyChangingStation else Icons.Default.Elderly, contentDescription = null, tint = if (isChild) Color(0xFF0284C7) else Color(0xFFD97706), modifier = Modifier.size(24.dp))
+                            Icon(
+                                imageVector = if (isChild) Icons.Default.BabyChangingStation else Icons.Default.Elderly,
+                                contentDescription = null,
+                                tint = if (isChild) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(28.dp)
+                            )
                         }
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = device.effectiveDisplayName,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            IconButton(onClick = onOpenEditName, modifier = Modifier.size(28.dp)) {
-                                Icon(
-                                    imageVector = Icons.Default.Edit,
-                                    contentDescription = stringResource(R.string.edit_name),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                        Text(text = if (isChild) stringResource(R.string.child_monitor_mode) else stringResource(R.string.elder_care_mode), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.align(Alignment.BottomEnd).background(MaterialTheme.colorScheme.surface, CircleShape).padding(2.dp)) {
+                        StatusDot(color = if (online) status.success else status.offline, pulse = online, size = 12)
                     }
                 }
-
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = device.effectiveDisplayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = (if (isChild) stringResource(R.string.child_monitor_mode) else stringResource(R.string.elder_care_mode)) +
+                            " · " + if (online) stringResource(R.string.status_online) else stringResource(R.string.status_last_seen, timeAgo(device.lastHeartbeat, now)),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (online) MaterialTheme.colorScheme.onSurfaceVariant else status.warning,
+                        maxLines = 1
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp)
+                    modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
-                    Icon(imageVector = if (device.isCharging) Icons.Default.BatteryChargingFull else Icons.Default.BatteryStd, contentDescription = null, modifier = Modifier.size(16.dp), tint = if (device.batteryLevel < 20) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (device.isCharging) Icons.Default.BatteryChargingFull else Icons.Default.BatteryStd,
+                        contentDescription = stringResource(R.string.battery_level),
+                        modifier = Modifier.size(16.dp),
+                        tint = if (device.batteryLevel < 20 && !device.isCharging) MaterialTheme.colorScheme.error else status.success
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
                     Text(text = "${device.batteryLevel}%", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                }
+                Box {
+                    IconButton(onClick = { showMore = true }, modifier = Modifier.testTag("device_more_${device.deviceId}")) {
+                        Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.more_options))
+                    }
+                    DropdownMenu(expanded = showMore, onDismissRequest = { showMore = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.edit_name)) },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            onClick = { showMore = false; onOpenEditName() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (isChild) stringResource(R.string.switch_to_elder) else stringResource(R.string.switch_to_child)) },
+                            leadingIcon = { Icon(Icons.Default.SwapHoriz, contentDescription = null) },
+                            onClick = { showMore = false; onSwitchMode(if (isChild) CareMode.ELDER else CareMode.CHILD) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.unlink_device), color = MaterialTheme.colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                            onClick = { showMore = false; showUnlinkConfirm = true }
+                        )
+                    }
+                }
+            }
+
+            // Status chips: away from home, missed dose, monitoring paused
+            val chips = buildList {
+                if (device.isOutsideGeofence) add(Triple(stringResource(R.string.chip_outside_home), status.danger, status.dangerContainer))
+                if (!device.missedMedicineAlert.isNullOrBlank()) add(Triple(stringResource(R.string.chip_missed_dose), status.warning, status.warningContainer))
+                if (!device.isMonitoringActive) add(Triple(stringResource(R.string.chip_paused), status.offline, MaterialTheme.colorScheme.surfaceVariant))
+                if (device.isQuietHour(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))) add(Triple(stringResource(R.string.chip_quiet_hours), MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.surfaceVariant))
+            }
+            if (chips.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    chips.forEach { (text, color, container) -> StatusPill(text = text, color = color, container = container) }
                 }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Real Ambient Mic Sound Gauge
+            // Room sound level
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -690,46 +896,37 @@ private fun CareDeviceLiveCard(
                     }
                     Text(text = "${device.currentDb} dB", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (isLoudNoise) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                 }
-
                 Spacer(modifier = Modifier.height(6.dp))
-
                 val progress = (device.currentDb / 100f).coerceIn(0f, 1f)
-                LinearProgressIndicator(progress = { progress }, color = if (isLoudNoise) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth().height(8.dp))
+                LinearProgressIndicator(
+                    progress = { progress },
+                    color = if (isLoudNoise) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp))
+                )
             }
 
-            // GPS Location Card
+            // Location, with a button that opens the map app
             if (device.latitude != 0.0 || device.longitude != 0.0) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Surface(
-                    color = Color(0xFFF1F5F9),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                    modifier = Modifier.fillMaxWidth()
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(14.dp),
+                    onClick = { openInMaps(context, device.latitude, device.longitude, device.effectiveDisplayName) },
+                    modifier = Modifier.fillMaxWidth().testTag("open_map_${device.deviceId}")
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.LocationOn,
-                            contentDescription = null,
-                            tint = Color(0xFF0284C7),
-                            modifier = Modifier.size(20.dp)
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(10.dp)) {
+                        Icon(imageVector = Icons.Default.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(22.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.device_location),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF0F172A)
-                            )
+                            Text(text = stringResource(R.string.device_location), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                             Text(
                                 text = stringResource(R.string.lat_lng, String.format(Locale.US, "%.4f", device.latitude), String.format(Locale.US, "%.4f", device.longitude)),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF475569)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Text(stringResource(R.string.open_map), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -739,91 +936,183 @@ private fun CareDeviceLiveCard(
                 com.example.health.HealthSummaryCard(health)
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Live audio (two-way, the target phone shows a notification while it runs).
-            OutlinedButton(
-                onClick = onStartLiveCall,
-                enabled = device.isOnline,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().testTag("start_live_call_button")
-            ) {
-                Text(stringResource(R.string.call_start), fontWeight = FontWeight.Bold)
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Action Buttons: Send Reminder Card + Mode Switching
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
+            // Quick actions: one tap for the four things caregivers do most.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                QuickActionTile(
+                    icon = Icons.Default.Headphones,
+                    label = stringResource(R.string.action_listen),
+                    onClick = onStartLiveCall,
+                    enabled = online,
+                    modifier = Modifier.weight(1f).testTag("start_live_call_button")
+                )
+                QuickActionTile(
+                    icon = Icons.Default.NotificationsActive,
+                    label = stringResource(R.string.action_reminder),
                     onClick = onOpenSendReminder,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B)),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.testTag("open_send_reminder_button")
-                ) {
-                    Icon(imageVector = Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.send_reminder_card), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(selected = isChild, onClick = { onSwitchMode(CareMode.CHILD) }, label = { Text(stringResource(R.string.child), fontSize = 11.sp) })
-                    FilterChip(selected = !isChild, onClick = { onSwitchMode(CareMode.ELDER) }, label = { Text(stringResource(R.string.elder), fontSize = 11.sp) })
-                    IconButton(onClick = onUnlink, modifier = Modifier.size(32.dp)) {
-                        Icon(imageVector = Icons.Default.Delete, contentDescription = "Unlink", tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
-                    }
-                }
+                    tint = MaterialTheme.colorScheme.secondary,
+                    container = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier.weight(1f).testTag("open_send_reminder_button")
+                )
+                QuickActionTile(
+                    icon = Icons.Default.Message,
+                    label = stringResource(R.string.tab_chat),
+                    onClick = onOpenChat,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    container = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
+                    modifier = Modifier.weight(1f).testTag("open_chat_${device.deviceId}")
+                )
+                QuickActionTile(
+                    icon = Icons.Default.CameraAlt,
+                    label = stringResource(R.string.action_photo),
+                    onClick = onRequestSnapshot,
+                    enabled = online,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    container = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
+    }
+
+    if (showUnlinkConfirm) {
+        ConfirmActionDialog(
+            title = stringResource(R.string.unlink_confirm_title, device.effectiveDisplayName),
+            message = stringResource(R.string.unlink_confirm_body),
+            confirmLabel = stringResource(R.string.unlink_device),
+            onConfirm = onUnlink,
+            onDismiss = { showUnlinkConfirm = false }
+        )
+    }
+}
+
+private fun openInMaps(context: android.content.Context, lat: Double, lng: Double, label: String) {
+    val uri = android.net.Uri.parse("geo:$lat,$lng?q=$lat,$lng(${android.net.Uri.encode(label)})")
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+    try {
+        context.startActivity(intent)
+    } catch (e: android.content.ActivityNotFoundException) {
+        val web = android.net.Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng")
+        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, web)) }
     }
 }
 
 // --- Tab 2: Medicines ---
 
 @Composable
-private fun MedicinesTabContent(medicines: List<MedicineSchedule>, onOpenAddMedicine: () -> Unit) {
+private fun MedicinesTabContent(
+    medicines: List<MedicineSchedule>,
+    onOpenAddMedicine: () -> Unit,
+    onDeleteMedicine: (MedicineSchedule) -> Unit = {}
+) {
+    val status = CareTheme.status
     if (medicines.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(imageVector = Icons.Default.Medication, contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+                Text("💊", fontSize = 56.sp)
                 Spacer(modifier = Modifier.height(16.dp))
-                Text(text = stringResource(R.string.no_medicines), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(text = stringResource(R.string.no_medicines), style = MaterialTheme.typography.titleLarge)
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(text = stringResource(R.string.no_medicines_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                 Spacer(modifier = Modifier.height(20.dp))
-                Button(onClick = onOpenAddMedicine, shape = RoundedCornerShape(12.dp)) {
+                Button(onClick = onOpenAddMedicine, shape = RoundedCornerShape(14.dp)) {
                     Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(stringResource(R.string.add_medicine_now))
                 }
             }
         }
-    } else {
-        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
-            items(medicines, key = { it.id }) { med ->
-                Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = if (med.isTakenToday) Color(0xFFF0FDF4) else Color.White), border = BorderStroke(1.dp, if (med.isTakenToday) Color(0xFF10B981) else Color(0xFFE2E8F0)), modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(text = "💊", fontSize = 28.sp)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(text = med.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text(text = stringResource(R.string.dose_at_time, med.dosage, med.formattedTime), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        Surface(shape = CircleShape, color = if (med.isTakenToday) Color(0xFF10B981) else Color(0xFFF1F5F9), modifier = Modifier.size(36.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(imageVector = Icons.Default.Check, contentDescription = null, tint = if (med.isTakenToday) Color.White else Color(0xFF94A3B8))
-                            }
-                        }
+        return
+    }
+
+    val sorted = remember(medicines) { medicines.sortedBy { it.timeHour * 60 + it.timeMinute } }
+    val taken = medicines.count { it.isTakenToday }
+    val nowCal = java.util.Calendar.getInstance()
+    val nowMinutes = nowCal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + nowCal.get(java.util.Calendar.MINUTE)
+    val next = sorted.firstOrNull { !it.isTakenToday && it.timeHour * 60 + it.timeMinute >= nowMinutes }
+    var toDelete by remember { mutableStateOf<MedicineSchedule?>(null) }
+
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
+        // Today's progress
+        item(key = "progress") {
+            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(stringResource(R.string.doses_today, taken, medicines.size), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { if (medicines.isEmpty()) 0f else taken.toFloat() / medicines.size },
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp))
+                    )
+                    if (next != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(stringResource(R.string.next_dose, next.name, next.formattedTime), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                 }
             }
         }
+        items(sorted, key = { it.id }) { med ->
+            val isLate = !med.isTakenToday && med.timeHour * 60 + med.timeMinute < nowMinutes
+            val isNext = med.id == next?.id
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = when {
+                        med.isTakenToday -> status.successContainer
+                        isLate -> status.warningContainer
+                        else -> MaterialTheme.colorScheme.surface
+                    }
+                ),
+                border = BorderStroke(if (isNext) 2.dp else 1.dp, if (isNext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth().testTag("medicine_${med.id}")
+            ) {
+                Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // Time first: it is what caregivers scan for.
+                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(med.formattedTime, style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(text = med.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = when {
+                                med.isTakenToday -> stringResource(R.string.dose_taken_label, med.dosage)
+                                isLate -> stringResource(R.string.dose_late_label, med.dosage)
+                                else -> med.dosage
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when {
+                                med.isTakenToday -> status.onSuccessContainer
+                                isLate -> status.onWarningContainer
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                    Surface(shape = CircleShape, color = if (med.isTakenToday) status.success else MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(34.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(imageVector = Icons.Default.Check, contentDescription = null, tint = if (med.isTakenToday) status.onSuccess else MaterialTheme.colorScheme.outline)
+                        }
+                    }
+                    IconButton(onClick = { toDelete = med }, modifier = Modifier.testTag("delete_medicine_${med.id}")) {
+                        Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete_medicine), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+
+    toDelete?.let { med ->
+        ConfirmActionDialog(
+            title = stringResource(R.string.delete_medicine_title, med.name),
+            message = stringResource(R.string.delete_medicine_body),
+            confirmLabel = stringResource(R.string.delete_medicine),
+            onConfirm = { onDeleteMedicine(med) },
+            onDismiss = { toDelete = null }
+        )
     }
 }
 
@@ -831,9 +1120,10 @@ private fun MedicinesTabContent(medicines: List<MedicineSchedule>, onOpenAddMedi
 
 @Composable
 private fun CareTeamTabContent(members: List<CaregiverMember>, onOpenAddMember: () -> Unit, onRemoveMember: (String) -> Unit) {
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
+    var toRemove by remember { mutableStateOf<CaregiverMember?>(null) }
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
         item {
-            Surface(color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(text = stringResource(R.string.team_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
                     Spacer(modifier = Modifier.height(4.dp))
@@ -846,6 +1136,8 @@ private fun CareTeamTabContent(members: List<CaregiverMember>, onOpenAddMember: 
             item {
                 Box(modifier = Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("🤝", fontSize = 48.sp)
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(text = stringResource(R.string.no_team_members), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(12.dp))
                         OutlinedButton(onClick = onOpenAddMember) {
@@ -858,14 +1150,21 @@ private fun CareTeamTabContent(members: List<CaregiverMember>, onOpenAddMember: 
             }
         } else {
             items(members, key = { it.userId }) { member ->
-                Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White), border = BorderStroke(1.dp, Color(0xFFE2E8F0)), modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
-                            Text(text = member.email, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth()) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // Initial avatar
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(44.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(member.email.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(text = member.email, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                             Text(text = stringResource(R.string.role_label, member.role.label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                             Text(text = if (member.durationHours > 0) stringResource(R.string.time_left_hours, member.durationHours) else stringResource(R.string.permanent_access), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        IconButton(onClick = { onRemoveMember(member.userId) }) {
+                        IconButton(onClick = { toRemove = member }) {
                             Icon(imageVector = Icons.Default.Close, contentDescription = stringResource(R.string.revoke_access), tint = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -873,9 +1172,18 @@ private fun CareTeamTabContent(members: List<CaregiverMember>, onOpenAddMember: 
             }
         }
     }
+    toRemove?.let { member ->
+        ConfirmActionDialog(
+            title = stringResource(R.string.revoke_access),
+            message = stringResource(R.string.revoke_confirm_body, member.email),
+            confirmLabel = stringResource(R.string.revoke_access),
+            onConfirm = { onRemoveMember(member.userId) },
+            onDismiss = { toRemove = null }
+        )
+    }
 }
 
-// --- Tab 4: Logs ---
+// --- Tab 4: Log & tools ---
 
 /** AI daily summary, PDF report for the doctor, and on-demand photo (with the patient's approval). */
 @Composable
@@ -888,15 +1196,33 @@ private fun CareToolsRow(
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = onGenerateSummary, enabled = !isSummaryLoading, modifier = Modifier.weight(1f)) {
-                Text(if (isSummaryLoading) stringResource(R.string.summarizing) else stringResource(R.string.daily_summary), fontSize = 12.sp)
-            }
-            OutlinedButton(onClick = onExportReport, modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.pdf_report), fontSize = 12.sp)
-            }
-            OutlinedButton(onClick = onRequestSnapshot, modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.request_photo), fontSize = 12.sp)
-            }
+            QuickActionTile(
+                icon = Icons.Default.AutoAwesome,
+                label = if (isSummaryLoading) stringResource(R.string.summarizing) else stringResource(R.string.tool_summary),
+                onClick = onGenerateSummary,
+                enabled = !isSummaryLoading,
+                modifier = Modifier.weight(1f)
+            )
+            QuickActionTile(
+                icon = Icons.Default.PictureAsPdf,
+                label = stringResource(R.string.tool_report),
+                onClick = onExportReport,
+                tint = MaterialTheme.colorScheme.secondary,
+                container = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                modifier = Modifier.weight(1f)
+            )
+            QuickActionTile(
+                icon = Icons.Default.CameraAlt,
+                label = stringResource(R.string.action_photo),
+                onClick = onRequestSnapshot,
+                tint = MaterialTheme.colorScheme.tertiary,
+                container = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
+                modifier = Modifier.weight(1f)
+            )
+        }
+        if (isSummaryLoading) {
+            Spacer(modifier = Modifier.height(6.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(2.dp)))
         }
         if (!latestSnapshotUrl.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -904,47 +1230,107 @@ private fun CareToolsRow(
                 model = latestSnapshotUrl,
                 contentDescription = stringResource(R.string.latest_photo),
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(12.dp))
+                modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(14.dp))
             )
         }
     }
 }
 
+private enum class LogFilter(val labelRes: Int, val types: Set<String>?) {
+    ALL(R.string.filter_all, null),
+    ALERTS(R.string.filter_alerts, setOf("FALL", "SOUND", "CRY", "BATTERY", "DISCONNECT", "VITALS")),
+    REQUESTS(R.string.filter_requests, setOf("REQUEST", "VOICE", "REMINDER")),
+    MEDICINE(R.string.filter_medicine, setOf("MEDICINE", "MEDICINE_MISSED")),
+    PLACES(R.string.filter_places, setOf("GEOFENCE")),
+}
+
 @Composable
 private fun LogsTabContent(logs: List<CareLogEntry>) {
-    if (logs.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text(text = stringResource(R.string.no_events_yet), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var filter by remember { mutableStateOf(LogFilter.ALL) }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LogFilter.entries.forEach { f ->
+                FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(stringResource(f.labelRes)) })
+            }
         }
-    } else {
-        val dateFormat = SimpleDateFormat("dd/MM hh:mm a", Locale.getDefault())
-        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
-            items(logs, key = { it.id }) { log ->
-                val icon = when (log.eventType) {
-                    "SOUND" -> "🔊"
-                    "FALL" -> "⚠️"
-                    "REQUEST" -> "✋"
-                    "MEDICINE" -> "💊"
-                    "VOICE" -> "🎙️"
-                    "CRY" -> "👶"
-                    "GEOFENCE" -> "📍"
-                    "BATTERY" -> "🔋"
-                    "MEDICINE_MISSED" -> "⏰"
-                    "PAIRING" -> "🔗"
-                    else -> "📝"
-                }
-                Surface(color = Color.White, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, Color(0xFFE2E8F0)), modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(text = icon, fontSize = 24.sp)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(text = log.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(text = log.details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(text = dateFormat.format(Date(log.timestamp)), style = MaterialTheme.typography.labelSmall, color = Color(0xFF94A3B8), fontSize = 10.sp)
-                        }
-                    }
+        val shown = remember(logs, filter) { filter.types?.let { t -> logs.filter { it.eventType in t } } ?: logs }
+        if (shown.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("📭", fontSize = 44.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text(text = stringResource(R.string.no_events_yet), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            return@Column
+        }
+        val timeFormat = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
+        val dayFormat = remember { SimpleDateFormat("EEEE d MMMM", Locale.getDefault()) }
+        val today = stringResource(R.string.day_today)
+        val yesterday = stringResource(R.string.day_yesterday)
+        val grouped = remember(shown, today, yesterday) {
+            shown.sortedByDescending { it.timestamp }.groupBy { dayLabel(it.timestamp, today, yesterday, dayFormat) }
+        }
+        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+            grouped.forEach { (day, entries) ->
+                item(key = "day_$day") {
+                    Text(day, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                }
+                items(entries, key = { it.id }) { log -> LogRow(log, timeFormat) }
+            }
+        }
+    }
+}
+
+private fun dayLabel(ts: Long, today: String, yesterday: String, fmt: SimpleDateFormat): String {
+    val cal = java.util.Calendar.getInstance()
+    val todayKey = cal.get(java.util.Calendar.YEAR) * 1000 + cal.get(java.util.Calendar.DAY_OF_YEAR)
+    cal.timeInMillis = ts
+    val key = cal.get(java.util.Calendar.YEAR) * 1000 + cal.get(java.util.Calendar.DAY_OF_YEAR)
+    return when (todayKey - key) {
+        0 -> today
+        1 -> yesterday
+        else -> fmt.format(Date(ts))
+    }
+}
+
+@Composable
+private fun LogRow(log: CareLogEntry, timeFormat: SimpleDateFormat) {
+    val status = CareTheme.status
+    val (icon, accent) = when (log.eventType) {
+        "SOUND" -> "🔊" to status.warning
+        "FALL" -> "⚠️" to status.danger
+        "REQUEST" -> "✋" to status.info
+        "MEDICINE" -> "💊" to status.success
+        "VOICE" -> "🎙️" to status.info
+        "CRY" -> "👶" to status.warning
+        "GEOFENCE" -> "📍" to status.danger
+        "BATTERY" -> "🔋" to status.warning
+        "MEDICINE_MISSED" -> "⏰" to status.warning
+        "PAIRING" -> "🔗" to MaterialTheme.colorScheme.primary
+        else -> "📝" to MaterialTheme.colorScheme.outline
+    }
+    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(4.dp).height(64.dp).background(accent))
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(text = icon, fontSize = 22.sp)
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f).padding(vertical = 10.dp)) {
+                Text(text = log.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                if (log.details.isNotBlank()) {
+                    Text(text = log.details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                }
+            }
+            Text(
+                text = timeFormat.format(Date(log.timestamp)),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
         }
     }
 }
@@ -1002,31 +1388,62 @@ private fun PairDeviceDialog(isLoading: Boolean, errorMessage: String?, onDismis
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun AddMedicineDialog(onDismiss: () -> Unit, onConfirm: (name: String, dosage: String, hour: Int, minute: Int, isAutoSpeech: Boolean) -> Unit) {
     var name by remember { mutableStateOf("") }
     var dosage by remember { mutableStateOf("") }
-    var hour by remember { mutableIntStateOf(8) }
-    var minute by remember { mutableIntStateOf(0) }
-    var isAutoSpeech by remember { mutableStateOf(false) }
+    var isAutoSpeech by remember { mutableStateOf(true) }
+    // A preset chip re-creates the picker at that time (safe on every Material 3 version).
+    var preset by remember { mutableStateOf(8 to 0) }
+    val timeState = androidx.compose.runtime.key(preset) {
+        androidx.compose.material3.rememberTimePickerState(initialHour = preset.first, initialMinute = preset.second, is24Hour = false)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.add_medicine_or_routine), fontWeight = FontWeight.Bold) },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.medicine_name)) }, placeholder = { Text(stringResource(R.string.medicine_name_hint)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.medicine_name)) }, placeholder = { Text(stringResource(R.string.medicine_name_hint)) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("medicine_name_input"))
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(value = dosage, onValueChange = { dosage = it }, label = { Text(stringResource(R.string.dose_or_details)) }, placeholder = { Text(stringResource(R.string.dose_hint)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(modifier = Modifier.height(12.dp))
-                Text(stringResource(R.string.time_label, String.format(Locale.US, "%02d:%02d", hour, minute)), fontWeight = FontWeight.Bold)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    OutlinedButton(onClick = { hour = (hour + 1) % 24 }) { Text(stringResource(R.string.hour_label, hour)) }
-                    OutlinedButton(onClick = { minute = (minute + 15) % 60 }) { Text(stringResource(R.string.minute_label, minute)) }
+                // Common times in one tap; the picker below allows any time.
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    listOf(
+                        Triple(R.string.preset_morning, 8, 0),
+                        Triple(R.string.preset_noon, 14, 0),
+                        Triple(R.string.preset_evening, 20, 0),
+                        Triple(R.string.preset_bedtime, 22, 0)
+                    ).forEach { (label, h, m) ->
+                        FilterChip(
+                            selected = timeState.hour == h && timeState.minute == m,
+                            onClick = { preset = h to m },
+                            label = { Text(stringResource(label)) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.TimeInput(state = timeState)
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.read_aloud), style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.read_aloud_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = isAutoSpeech, onCheckedChange = { isAutoSpeech = it })
                 }
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(name, dosage, hour, minute, isAutoSpeech) }, enabled = name.isNotBlank()) { Text(stringResource(R.string.save_schedule)) }
+            Button(
+                onClick = { onConfirm(name.trim(), dosage.trim(), timeState.hour, timeState.minute, isAutoSpeech) },
+                enabled = name.isNotBlank(),
+                modifier = Modifier.testTag("save_medicine_button")
+            ) { Text(stringResource(R.string.save_schedule)) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
@@ -1177,7 +1594,7 @@ private fun SendReminderCardDialog(
                             color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                             border = BorderStroke(
                                 width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else Color(0xFFCBD5E1)
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
                             ),
                             onClick = {
                                 selectedPreset = p
@@ -1240,7 +1657,7 @@ private fun SendReminderCardDialog(
                 },
                 enabled = customTitle.isNotBlank(),
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B)),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
                 modifier = Modifier.testTag("confirm_send_reminder_button")
             ) {
                 Icon(imageVector = Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))

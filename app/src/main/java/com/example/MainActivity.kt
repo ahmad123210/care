@@ -56,7 +56,24 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            MyApplicationTheme {
+            val themeMode by careViewModel.userPrefs.themeModeFlow.collectAsStateWithLifecycle()
+            val textScale by careViewModel.userPrefs.textScaleFlow.collectAsStateWithLifecycle()
+            val dark = when (themeMode) {
+                com.example.data.preferences.ThemeMode.LIGHT -> false
+                com.example.data.preferences.ThemeMode.DARK -> true
+                com.example.data.preferences.ThemeMode.SYSTEM -> androidx.compose.foundation.isSystemInDarkTheme()
+            }
+            // Status bar icons follow the app theme, not only the system one.
+            androidx.compose.runtime.DisposableEffect(dark) {
+                val style = if (dark) {
+                    androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                onDispose {}
+            }
+            MyApplicationTheme(darkTheme = dark, textScale = textScale) {
                 CareAppRoot(careViewModel = careViewModel, authViewModel = authViewModel)
             }
         }
@@ -66,6 +83,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.viewmodel.AuthViewModel) {
     val uiState by careViewModel.uiState.collectAsStateWithLifecycle()
+    val textScale by careViewModel.userPrefs.textScaleFlow.collectAsStateWithLifecycle()
+    val themeMode by careViewModel.userPrefs.themeModeFlow.collectAsStateWithLifecycle()
     var showTargetSettingsScreen by remember { mutableStateOf(false) }
     var showPairingFromSettings by remember { mutableStateOf(false) }
 
@@ -206,7 +225,11 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                             onPauseMonitoring = careViewModel::setMonitoringPaused,
                             onPermissionsChanged = careViewModel::initTargetDevice,
                             onOpenPairing = { showPairingFromSettings = true },
-                            onBack = { showTargetSettingsScreen = false }
+                            onBack = { showTargetSettingsScreen = false },
+                            textScale = textScale,
+                            themeMode = themeMode,
+                            onTextScale = careViewModel::setTextScale,
+                            onThemeMode = careViewModel::setThemeMode
                         )
                     } else {
                         TargetPairingScreen(
@@ -295,9 +318,11 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                     uiState.infoMessage?.let { msg ->
                         InfoMessageDialog(message = msg, onDismiss = careViewModel::dismissInfoMessage)
                     }
-                    BackHandler {
+                    // Back goes to the first tab, then leaves the app. It never signs out:
+                    // that used to happen by accident and stopped all alerts.
+                    BackHandler(enabled = !uiState.session.isAuthenticated || uiState.activeMonitorTab != 0) {
                         if (uiState.session.isAuthenticated) {
-                            careViewModel.signOut()
+                            careViewModel.setMonitorTab(0)
                         } else {
                             careViewModel.resetRole()
                         }
@@ -395,7 +420,12 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                             onGenerateSummary = careViewModel::generateDailySummary,
                             onDismissSummary = careViewModel::dismissDailySummary,
                             onExportReport = { careViewModel.exportReport(context) },
-                            onRequestSnapshot = careViewModel::requestSnapshot
+                            onRequestSnapshot = careViewModel::requestSnapshot,
+                            onDeleteMedicine = careViewModel::deleteMedicine,
+                            textScale = textScale,
+                            themeMode = themeMode,
+                            onTextScale = careViewModel::setTextScale,
+                            onThemeMode = careViewModel::setThemeMode
                         )
                         uiState.dailySummary?.let { summary ->
                             InfoMessageDialog(message = summary, onDismiss = careViewModel::dismissDailySummary)
