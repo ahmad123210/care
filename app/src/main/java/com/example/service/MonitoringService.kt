@@ -115,6 +115,25 @@ class MonitoringService : Service() {
             }
         }
 
+        // Vital signs from Health Connect, if the person turned it on (elder mode).
+        scope.launch(Dispatchers.IO) {
+            val reader = com.example.health.HealthConnectReader(applicationContext)
+            while (true) {
+                val elder = (latestDevice?.mode ?: prefs.currentMode.value) == com.example.data.model.CareMode.ELDER
+                if (elder && prefs.isHealthSharingEnabled()) {
+                    try {
+                        reader.readSnapshot()?.takeIf { it.hasAnyReading }?.let { snap ->
+                            deviceRepo.updateTargetFields(deviceId, mapOf("health" to snap.toMap()))
+                        }
+                    } catch (e: Exception) {
+                        // A revoked permission or a Health Connect update must not stop monitoring.
+                        Log.w(TAG, "Health Connect read failed: ${e.message}")
+                    }
+                }
+                kotlinx.coroutines.delay(HEALTH_SYNC_MS)
+            }
+        }
+
         // Medicine alarms follow the schedule the caregivers manage.
         scope.launch {
             deviceRepo.observeMedicines(deviceId).collectLatest { meds ->
@@ -361,6 +380,7 @@ class MonitoringService : Service() {
     }
 
     companion object {
+        private const val HEALTH_SYNC_MS = 15 * 60 * 1000L
         private const val TAG = "MonitoringService"
         const val NOTIFICATION_ID = 4101
         const val FALL_CHECK_ID = 4103

@@ -44,6 +44,7 @@ googleid = "1.1.1"
 mediapipeTasks = "0.10.14"
 glance = "1.1.1"
 hilt = "2.59.2"
+healthConnect = "1.1.0"
 
 
 [libraries]
@@ -108,6 +109,7 @@ glance-appwidget = { group = "androidx.glance", name = "glance-appwidget", versi
 
 hilt-android = { group = "com.google.dagger", name = "hilt-android", version.ref = "hilt" }
 hilt-compiler = { group = "com.google.dagger", name = "hilt-compiler", version.ref = "hilt" }
+androidx-health-connect = { group = "androidx.health.connect", name = "connect-client", version.ref = "healthConnect" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

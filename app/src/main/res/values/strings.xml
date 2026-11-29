@@ -464,4 +464,20 @@
     <string name="summary_attention_line">Needs your attention:</string>
     <string name="summary_empty">The model returned no text</string>
     <string name="summary_failed_reason">Could not create the summary: %1$s</string>
+    <string name="health_title">Health data (Health Connect)</string>
+    <string name="health_desc">Share heart rate, oxygen level, blood pressure and steps from Health Connect with the approved caregivers. The data is only read, never changed.</string>
+    <string name="health_share">Share health data</string>
+    <string name="health_partial">Only the readings you allowed are shared</string>
+    <string name="health_not_supported">Health Connect is not available on this phone.</string>
+    <string name="health_install">Install or update Health Connect</string>
+    <string name="health_hr">❤️ %1$d bpm</string>
+    <string name="health_spo2">🫁 Oxygen %1$s%%</string>
+    <string name="health_bp">🩺 %1$d/%2$d mmHg</string>
+    <string name="health_steps">👣 %1$d steps today</string>
+    <string name="health_updated">Updated %1$s</string>
+    <string name="health_disclaimer">For reassurance only, not a medical diagnosis.</string>
+    <string name="banner_vitals">Health alert: check on (%1$s), a reading is outside the usual range</string>
+    <string name="health_rationale_title">Why the app reads health data</string>
+    <string name="health_rationale_body">When you turn on health sharing in this phone\'s settings, the app reads your latest heart rate, oxygen level, blood pressure and today\'s steps from Health Connect every 15 minutes. It sends them only to the caregivers you approved, so they can check on you if a reading is outside the usual range. The app never writes or changes your health data. You can turn sharing off at any time in the app or remove access in Health Connect.</string>
+    <string name="consent_item_health">❤️ Health readings from Health Connect, only if you turn it on later in settings</string>
 </resources>

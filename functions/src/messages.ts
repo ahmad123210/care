@@ -53,6 +53,10 @@ const catalog: Record<string, Record<Lang, Builder>> = {
     ar: (n) => ({ title: "📴 انقطع الاتصال", body: `لم يصل أي تحديث من جهاز ${n} منذ عدة دقائق` }),
     en: (n) => ({ title: "📴 Connection lost", body: `No update from ${n}'s phone for several minutes` }),
   },
+  vitals: {
+    ar: (n) => ({ title: "❤️ تنبيه صحي", body: `إحدى القراءات الصحية لدى ${n} خارج النطاق المعتاد. اطمئن عليه.` }),
+    en: (n) => ({ title: "❤️ Health alert", body: `One of ${n}'s health readings is outside the usual range. Please check on them.` }),
+  },
   careDevice: {
     ar: () => ({ title: "جهاز الرعاية", body: "" }),
     en: () => ({ title: "Care phone", body: "" }),

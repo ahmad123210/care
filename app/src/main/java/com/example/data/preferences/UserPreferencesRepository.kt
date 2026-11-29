@@ -133,6 +133,13 @@ class UserPreferencesRepository(context: Context) {
     }
 
     /** Whether the target phone shares its location with caregivers. */
+    /** Off until the person on the target phone turns it on and grants Health Connect access. */
+    fun isHealthSharingEnabled(): Boolean = prefs.getBoolean(KEY_SHARE_HEALTH, false)
+
+    fun setHealthSharingEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHARE_HEALTH, enabled).apply()
+    }
+
     fun isLocationSharingEnabled(): Boolean = prefs.getBoolean(KEY_SHARE_LOCATION, true)
 
     fun setLocationSharingEnabled(enabled: Boolean) {
@@ -205,6 +212,7 @@ class UserPreferencesRepository(context: Context) {
         private const val KEY_DEVICE_ID = "key_device_id"
         private const val KEY_MONITORING_CONSENT = "key_monitoring_consent"
         private const val KEY_SHARE_LOCATION = "key_share_location"
+        private const val KEY_SHARE_HEALTH = "key_share_health"
         private const val KEY_CAREGIVER_ID = "key_caregiver_id"
         private const val KEY_PAIRED_DEVICE_IDS = "key_paired_device_ids"
         private const val KEY_TARGET_IS_PAIRED = "key_target_is_paired"

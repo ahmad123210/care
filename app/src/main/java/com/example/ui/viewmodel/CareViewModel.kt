@@ -358,6 +358,14 @@ class CareViewModel @Inject constructor(
         MonitoringService.start(getApplication())
     }
 
+    fun isHealthSharingEnabled(): Boolean = userPrefs.isHealthSharingEnabled()
+
+    /** The service reads Health Connect every 15 minutes while this is on. */
+    fun setHealthSharing(enabled: Boolean) {
+        userPrefs.setHealthSharingEnabled(enabled)
+        if (!enabled) updateOwnDevice(mapOf("health" to null))
+    }
+
     fun setSoundThreshold(db: Int) = updateOwnDevice(mapOf("soundThresholdDb" to db.coerceIn(40, 95)))
 
     fun setQuietHours(start: Int, end: Int) = updateOwnDevice(mapOf("quietHoursStart" to start, "quietHoursEnd" to end))
@@ -970,11 +978,13 @@ class CareViewModel @Inject constructor(
         val outside = list.firstOrNull { it.isOutsideGeofence }
         val loud = list.firstOrNull { it.isOnline && it.currentDb > it.soundThresholdDb && !it.isQuietHour(hour) }
         val crying = list.firstOrNull { it.isOnline && it.isCrying && !it.isQuietHour(hour) }
+        val vitals = list.firstOrNull { it.health?.needsAttention == true && it.mode == CareMode.ELDER }
         val alertText = when {
             fall != null -> str(R.string.banner_fall, fall.effectiveDisplayName)
             sos != null -> str(R.string.banner_sos, sos.effectiveDisplayName)
             missed != null -> str(R.string.banner_missed, missed.missedMedicineAlert.orEmpty())
             outside != null -> str(R.string.banner_outside, outside.effectiveDisplayName)
+            vitals != null -> str(R.string.banner_vitals, vitals.effectiveDisplayName)
             offline != null -> str(R.string.banner_offline, offline.effectiveDisplayName)
             lowBattery != null -> str(R.string.banner_low_battery, lowBattery.effectiveDisplayName, lowBattery.batteryLevel)
             crying != null -> str(R.string.banner_crying, crying.effectiveDisplayName)

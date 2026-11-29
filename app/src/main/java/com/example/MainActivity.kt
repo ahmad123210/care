@@ -192,6 +192,8 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                         TargetSettingsScreen(
                             device = uiState.targetDevice,
                             isLocationSharingEnabled = careViewModel.isLocationSharingEnabled(),
+                            isHealthSharingEnabled = careViewModel.isHealthSharingEnabled(),
+                            onToggleHealthSharing = careViewModel::setHealthSharing,
                             errorMessage = uiState.targetErrorMessage,
                             onToggleLocationSharing = careViewModel::setLocationSharing,
                             onSetSoundThreshold = careViewModel::setSoundThreshold,

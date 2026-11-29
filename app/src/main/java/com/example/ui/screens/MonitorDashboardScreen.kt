@@ -729,6 +729,11 @@ private fun CareDeviceLiveCard(
                 }
             }
 
+            device.health?.takeIf { it.hasAnyReading }?.let { health ->
+                Spacer(modifier = Modifier.height(12.dp))
+                com.example.health.HealthSummaryCard(health)
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
             // Action Buttons: Send Reminder Card + Mode Switching
