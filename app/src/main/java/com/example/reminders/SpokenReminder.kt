@@ -15,7 +15,7 @@ object SpokenReminder {
                 engine.shutdown()
                 return@TextToSpeech
             }
-            val res = engine.setLanguage(Locale("ar"))
+            val res = engine.setLanguage(com.example.i18n.AppLocale.locale())
             if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
                 engine.setLanguage(Locale.getDefault())
             }

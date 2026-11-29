@@ -14,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.i18n.str
+import com.example.R
 
 /** Sends an SOS from the home-screen widget or the Quick Settings tile, without opening the app. */
 object SosSender {
@@ -25,14 +27,14 @@ object SosSender {
         val repo = DeviceRepository()
         val sos = QuickRequestType.SOS
         val req = CareActiveRequest(
-            type = sos.name, title = sos.titleAr, emoji = sos.iconEmoji,
-            details = sos.spokenPhraseAr, timestamp = System.currentTimeMillis()
+            type = sos.name, title = sos.title, emoji = sos.iconEmoji,
+            details = sos.spokenPhrase, timestamp = System.currentTimeMillis()
         )
         val ok = repo.publishActiveRequest(deviceId, req).isSuccess
         repo.sendMessage(
             CareMessage(
-                deviceId = deviceId, senderName = "زر الطوارئ", senderRole = "PATIENT",
-                text = "${sos.iconEmoji} ${sos.titleAr}", timestamp = System.currentTimeMillis()
+                deviceId = deviceId, senderName = str(R.string.sos_button), senderRole = "PATIENT",
+                text = "${sos.iconEmoji} ${sos.title}", timestamp = System.currentTimeMillis()
             )
         )
         return ok
@@ -48,7 +50,7 @@ class SosReceiver : BroadcastReceiver() {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(
                         context,
-                        if (ok) "تم إرسال نداء الطوارئ" else "تعذر الإرسال. افتح التطبيق على هاتف المريض",
+                        if (ok) str(R.string.sos_sent) else str(R.string.sos_failed_open_app),
                         Toast.LENGTH_LONG
                     ).show()
                 }

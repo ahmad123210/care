@@ -32,7 +32,7 @@ class SpeechRecognitionHelper(
             val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, com.example.i18n.AppLocale.locale().toLanguageTag())
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
             }
@@ -50,26 +50,8 @@ class SpeechRecognitionHelper(
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: return
                     val spoken = matches.joinToString(" ").lowercase()
 
-                    when {
-                        spoken.contains("مساعدة") || spoken.contains("نجدة") || spoken.contains("الحقني") || spoken.contains("طوارئ") -> {
-                            onCommandRecognized(QuickRequestType.SOS)
-                        }
-                        spoken.contains("ماء") || spoken.contains("عطشان") || spoken.contains("شرب") || spoken.contains("ميه") -> {
-                            onCommandRecognized(QuickRequestType.WATER)
-                        }
-                        spoken.contains("حمام") || spoken.contains("تواليت") || spoken.contains("دورة") -> {
-                            onCommandRecognized(QuickRequestType.BATHROOM)
-                        }
-                        spoken.contains("دواء") || spoken.contains("علاج") || spoken.contains("ألم") || spoken.contains("وجع") -> {
-                            onCommandRecognized(QuickRequestType.MEDICINE)
-                        }
-                        spoken.contains("تلفزيون") || spoken.contains("تلفاز") -> {
-                            onCommandRecognized(QuickRequestType.TV)
-                        }
-                        spoken.contains("أكل") || spoken.contains("طعام") || spoken.contains("جائع") -> {
-                            onCommandRecognized(QuickRequestType.FOOD)
-                        }
-                    }
+                    COMMANDS.firstOrNull { (_, words) -> words.any { spoken.contains(it) } }
+                        ?.let { (type, _) -> onCommandRecognized(type) }
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {}
@@ -91,5 +73,17 @@ class SpeechRecognitionHelper(
             speechRecognizer = null
             isListening = false
         } catch (_: Exception) {}
+    }
+
+    private companion object {
+        /** Spoken keywords per request, in Arabic and English. Checked in order. */
+        val COMMANDS: List<Pair<QuickRequestType, List<String>>> = listOf(
+            QuickRequestType.SOS to listOf("مساعدة", "نجدة", "الحقني", "طوارئ", "help", "emergency", "sos"),
+            QuickRequestType.WATER to listOf("ماء", "عطشان", "شرب", "ميه", "water", "thirsty", "drink"),
+            QuickRequestType.BATHROOM to listOf("حمام", "تواليت", "دورة", "bathroom", "toilet", "restroom"),
+            QuickRequestType.MEDICINE to listOf("دواء", "علاج", "ألم", "وجع", "medicine", "pain", "pill"),
+            QuickRequestType.TV to listOf("تلفزيون", "تلفاز", "tv", "television"),
+            QuickRequestType.FOOD to listOf("أكل", "طعام", "جائع", "food", "hungry", "eat")
+        )
     }
 }

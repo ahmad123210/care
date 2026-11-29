@@ -39,10 +39,15 @@ import com.example.ui.screens.TargetPairingScreen
 import com.example.ui.screens.TargetSettingsScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.CareViewModel
+import androidx.compose.ui.res.stringResource
 
 class MainActivity : ComponentActivity() {
 
     private val careViewModel: CareViewModel by viewModels()
+
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(com.example.i18n.AppLocale.wrap(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,6 +89,16 @@ fun CareAppRoot(careViewModel: CareViewModel) {
             permissions += Manifest.permission.POST_NOTIFICATIONS
         }
         if (permissions.isNotEmpty()) permissionsLauncher.launch(permissions.toTypedArray())
+    }
+
+    // Android 12 and older: rebuild the screen so every string uses the new language.
+    val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+    var shownLanguage by remember { mutableStateOf(uiState.language) }
+    LaunchedEffect(uiState.language) {
+        if (uiState.language != shownLanguage) {
+            shownLanguage = uiState.language
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) activity?.recreate()
+        }
     }
 
     val layoutDirection = if (uiState.language == AppLanguage.ARABIC) {
@@ -212,20 +227,20 @@ fun CareAppRoot(careViewModel: CareViewModel) {
                         }
                         androidx.compose.material3.AlertDialog(
                             onDismissRequest = {},
-                            title = { androidx.compose.material3.Text("طلب صورة") },
+                            title = { androidx.compose.material3.Text(stringResource(R.string.snapshot_request_title)) },
                             text = {
                                 androidx.compose.material3.Text(
-                                    "${uiState.targetDevice?.snapshotRequestedBy?.ifBlank { null } ?: "أحد الرعاة"} يطلب صورة واحدة الآن من كاميرا هذا الهاتف. هل توافق؟"
+                                    stringResource(R.string.snapshot_request_body, uiState.targetDevice?.snapshotRequestedBy?.ifBlank { null } ?: stringResource(R.string.a_caregiver))
                                 )
                             },
                             confirmButton = {
                                 androidx.compose.material3.Button(onClick = {
                                     cameraLauncher.launch(Manifest.permission.CAMERA)
-                                }) { androidx.compose.material3.Text("التقاط صورة") }
+                                }) { androidx.compose.material3.Text(stringResource(R.string.take_photo)) }
                             },
                             dismissButton = {
                                 androidx.compose.material3.TextButton(onClick = careViewModel::declineSnapshot) {
-                                    androidx.compose.material3.Text("رفض")
+                                    androidx.compose.material3.Text(stringResource(R.string.reject))
                                 }
                             }
                         )
@@ -236,22 +251,22 @@ fun CareAppRoot(careViewModel: CareViewModel) {
                     (fallState as? com.example.detection.FallAlertCoordinator.State.Pending)?.let { pending ->
                         androidx.compose.material3.AlertDialog(
                             onDismissRequest = {},
-                            title = { androidx.compose.material3.Text("هل أنت بخير؟") },
+                            title = { androidx.compose.material3.Text(stringResource(R.string.are_you_ok)) },
                             text = {
                                 androidx.compose.material3.Text(
-                                    "رُصدت حركة تشبه السقوط. سيُنبَّه الرعاة خلال ${pending.secondsLeft} ثانية."
+                                    stringResource(R.string.fall_countdown, pending.secondsLeft)
                                 )
                             },
                             confirmButton = {
                                 androidx.compose.material3.Button(onClick = { com.example.detection.FallAlertCoordinator.cancel() }) {
-                                    androidx.compose.material3.Text("أنا بخير")
+                                    androidx.compose.material3.Text(stringResource(R.string.im_ok))
                                 }
                             },
                             dismissButton = {
                                 androidx.compose.material3.TextButton(onClick = {
                                     com.example.detection.FallAlertCoordinator.cancel()
                                     careViewModel.sendQuickRequest(com.example.data.model.QuickRequestType.SOS)
-                                }) { androidx.compose.material3.Text("أحتاج مساعدة") }
+                                }) { androidx.compose.material3.Text(stringResource(R.string.need_help)) }
                             }
                         )
                     }

@@ -48,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CareMessage
+import androidx.compose.ui.res.stringResource
+import com.example.R
 
 /**
  * Floating voice message player overlay with Play and Stop buttons,
@@ -127,7 +129,7 @@ fun FloatingVoicePlayerView(
                     // Sender & status details
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "رسالة صوتية من ${message.senderName.ifBlank { "الطرف الآخر" }}",
+                            text = stringResource(R.string.voice_message_from, message.senderName.ifBlank { stringResource(R.string.the_other_side) }),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -135,7 +137,7 @@ fun FloatingVoicePlayerView(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = if (isPlaying) "جاري التشغيل الآن 🔊..." else "المدة: ${message.audioDurationSeconds} ثانية • جاهزة للتشغيل",
+                            text = if (isPlaying) stringResource(R.string.playing_now) else stringResource(R.string.duration_ready, message.audioDurationSeconds),
                             style = MaterialTheme.typography.bodySmall,
                             color = if (isPlaying) Color(0xFFA7F3D0) else Color(0xFFCBD5E1),
                             fontSize = 12.sp
@@ -153,7 +155,7 @@ fun FloatingVoicePlayerView(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "تشغيل",
+                                contentDescription = stringResource(R.string.play),
                                 tint = Color.White,
                                 modifier = Modifier.size(24.dp)
                             )
@@ -173,7 +175,7 @@ fun FloatingVoicePlayerView(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.Stop,
-                                contentDescription = "إيقاف",
+                                contentDescription = stringResource(R.string.stop),
                                 tint = Color.White,
                                 modifier = Modifier.size(22.dp)
                             )
@@ -189,7 +191,7 @@ fun FloatingVoicePlayerView(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
-                            contentDescription = "إغلاق",
+                            contentDescription = stringResource(R.string.close),
                             tint = Color.White.copy(alpha = 0.8f),
                             modifier = Modifier.size(20.dp)
                         )

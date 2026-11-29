@@ -60,6 +60,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.model.CareDevice
 import com.example.data.model.CareMode
+import androidx.compose.ui.res.stringResource
+import com.example.i18n.str
+import com.example.R
 
 /**
  * Settings on the target (child / patient) phone: permissions with explanations,
@@ -84,10 +87,10 @@ fun TargetSettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("إعدادات هذا الهاتف") },
+                title = { Text(stringResource(R.string.target_settings_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 }
             )
@@ -107,26 +110,26 @@ fun TargetSettingsScreen(
 
             PermissionsCard(onPermissionsChanged = onPermissionsChanged)
 
-            SettingsCard("المشاركة") {
+            SettingsCard(stringResource(R.string.sharing)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("مشاركة الموقع", fontWeight = FontWeight.Bold)
-                        Text("يرى الرعاة الموقع التقريبي لهذا الهاتف", fontSize = 13.sp)
+                        Text(stringResource(R.string.share_location), fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.share_location_desc), fontSize = 13.sp)
                     }
                     Switch(checked = isLocationSharingEnabled, onCheckedChange = onToggleLocationSharing)
                 }
                 Spacer(Modifier.height(8.dp))
                 val paused = device?.isMonitoringActive == false
                 OutlinedButton(onClick = { onPauseMonitoring(!paused) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (paused) "استئناف المراقبة" else "إيقاف المراقبة مؤقتاً")
+                    Text(if (paused) stringResource(R.string.resume_monitoring) else stringResource(R.string.pause_monitoring))
                 }
             }
 
-            SettingsCard("حساسية تنبيه الصوت") {
+            SettingsCard(stringResource(R.string.sound_sensitivity)) {
                 var threshold by remember(device?.soundThresholdDb) {
                     mutableFloatStateOf((device?.soundThresholdDb ?: 65).toFloat())
                 }
-                Text("يُرسل تنبيه عندما يتجاوز الصوت ${threshold.toInt()} ديسيبل")
+                Text(stringResource(R.string.sound_threshold_desc, threshold.toInt()))
                 Slider(
                     value = threshold,
                     onValueChange = { threshold = it },
@@ -135,46 +138,46 @@ fun TargetSettingsScreen(
                 )
             }
 
-            SettingsCard("ساعات الهدوء") {
+            SettingsCard(stringResource(R.string.quiet_hours)) {
                 var start by remember(device?.quietHoursStart) { mutableIntStateOf(device?.quietHoursStart ?: -1) }
                 var end by remember(device?.quietHoursEnd) { mutableIntStateOf(device?.quietHoursEnd ?: -1) }
-                Text("لا تُرسل تنبيهات الصوت المرتفع في هذه الساعات (السقوط والنداء العاجل تبقى فعالة).", fontSize = 13.sp)
+                Text(stringResource(R.string.quiet_hours_desc), fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
-                HourStepper("من", start) { start = it }
-                HourStepper("إلى", end) { end = it }
+                HourStepper(stringResource(R.string.from), start) { start = it }
+                HourStepper(stringResource(R.string.to), end) { end = it }
                 Row {
-                    TextButton(onClick = { onSetQuietHours(start, end) }) { Text("حفظ") }
+                    TextButton(onClick = { onSetQuietHours(start, end) }) { Text(stringResource(R.string.save)) }
                     TextButton(onClick = {
                         start = -1; end = -1; onSetQuietHours(-1, -1)
-                    }) { Text("إلغاء ساعات الهدوء") }
+                    }) { Text(stringResource(R.string.clear_quiet_hours)) }
                 }
             }
 
             if (device?.mode == CareMode.ELDER) {
-                SettingsCard("المنطقة الآمنة") {
+                SettingsCard(stringResource(R.string.safe_zone)) {
                     var radius by remember { mutableFloatStateOf((device.geofenceRadiusM.takeIf { it > 0 } ?: 300).toFloat()) }
                     Text(
-                        if (device.geofenceRadiusM > 0) "مفعّلة بنصف قطر ${device.geofenceRadiusM} متر حول المنزل"
-                        else "غير مفعّلة. فعّلها لتنبيه الرعاة إذا خرج هذا الهاتف من محيط المنزل.",
+                        if (device.geofenceRadiusM > 0) stringResource(R.string.safe_zone_on, device.geofenceRadiusM)
+                        else stringResource(R.string.safe_zone_off),
                         fontSize = 13.sp
                     )
-                    Text("نصف القطر: ${radius.toInt()} متر")
+                    Text(stringResource(R.string.radius_m, radius.toInt()))
                     Slider(value = radius, onValueChange = { radius = it }, valueRange = 100f..2000f)
                     Row {
-                        Button(onClick = { onSetHomeHere(radius.toInt()) }) { Text("الموقع الحالي هو المنزل") }
+                        Button(onClick = { onSetHomeHere(radius.toInt()) }) { Text(stringResource(R.string.set_home_here)) }
                         Spacer(Modifier.width(8.dp))
                         if (device.geofenceRadiusM > 0) {
-                            TextButton(onClick = onClearGeofence) { Text("إيقاف") }
+                            TextButton(onClick = onClearGeofence) { Text(stringResource(R.string.turn_off)) }
                         }
                     }
                 }
             }
 
-            SettingsCard("الرعاة") {
-                Text("لإضافة راعٍ جديد اعرض رمز الاقتران عليه، ثم وافق على طلبه من هذا الهاتف.", fontSize = 13.sp)
+            SettingsCard(stringResource(R.string.caregivers)) {
+                Text(stringResource(R.string.add_caregiver_hint), fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = onOpenPairing, modifier = Modifier.fillMaxWidth()) {
-                    Text("عرض رمز الاقتران")
+                    Text(stringResource(R.string.show_pairing_code))
                 }
             }
         }
@@ -237,20 +240,20 @@ fun PermissionsCard(onPermissionsChanged: () -> Unit) {
     }
 
     val rows = remember(refresh) { buildList {
-        add(PermissionRow("الميكروفون", "لقياس مستوى الصوت ورصد البكاء، وللرسائل الصوتية", has(Manifest.permission.RECORD_AUDIO)) {
+        add(PermissionRow(str(R.string.perm_mic), str(R.string.perm_mic_why), has(Manifest.permission.RECORD_AUDIO)) {
             request(Manifest.permission.RECORD_AUDIO)
         })
-        add(PermissionRow("الموقع", "ليعرف الرعاة مكان الهاتف وللمنطقة الآمنة", has(Manifest.permission.ACCESS_FINE_LOCATION) || has(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+        add(PermissionRow(str(R.string.perm_location), str(R.string.perm_location_why), has(Manifest.permission.ACCESS_FINE_LOCATION) || has(Manifest.permission.ACCESS_COARSE_LOCATION)) {
             request(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         })
         if (Build.VERSION.SDK_INT >= 33) {
-            add(PermissionRow("الإشعارات", "لإشعار المراقبة الدائم وتذكير الأدوية", has(Manifest.permission.POST_NOTIFICATIONS)) {
+            add(PermissionRow(str(R.string.perm_notifications), str(R.string.perm_notifications_why), has(Manifest.permission.POST_NOTIFICATIONS)) {
                 request(Manifest.permission.POST_NOTIFICATIONS)
             })
         }
         if (Build.VERSION.SDK_INT >= 31) {
             val am = context.getSystemService(AlarmManager::class.java)
-            add(PermissionRow("المنبهات الدقيقة", "ليرن تذكير الدواء في موعده بالضبط", am?.canScheduleExactAlarms() == true) {
+            add(PermissionRow(str(R.string.perm_exact_alarms), str(R.string.perm_exact_alarms_why), am?.canScheduleExactAlarms() == true) {
                 context.startActivity(
                     Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -258,12 +261,12 @@ fun PermissionsCard(onPermissionsChanged: () -> Unit) {
             })
         }
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-        add(PermissionRow("استثناء توفير البطارية", "حتى لا يوقف النظام المراقبة في الخلفية", pm.isIgnoringBatteryOptimizations(context.packageName)) {
+        add(PermissionRow(str(R.string.perm_battery), str(R.string.perm_battery_why), pm.isIgnoringBatteryOptimizations(context.packageName)) {
             context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         })
     } }
 
-    SettingsCard("الأذونات") {
+    SettingsCard(stringResource(R.string.permissions)) {
         rows.forEach { row ->
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
                 Icon(
@@ -276,7 +279,7 @@ fun PermissionsCard(onPermissionsChanged: () -> Unit) {
                     Text(row.title, fontWeight = FontWeight.Bold)
                     Text(row.why, fontSize = 12.sp)
                 }
-                if (!row.granted) TextButton(onClick = row.action) { Text("منح") }
+                if (!row.granted) TextButton(onClick = row.action) { Text(stringResource(R.string.grant)) }
             }
         }
     }

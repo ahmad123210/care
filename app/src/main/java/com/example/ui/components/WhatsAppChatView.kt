@@ -75,6 +75,8 @@ import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.ui.res.stringResource
+import com.example.R
 
 /**
  * WhatsApp-styled real-time messaging interface for voice notes, text messages, and photos.
@@ -185,7 +187,7 @@ fun WhatsAppChatView(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = targetName.ifBlank { "جهاز الرعاية" },
+                        text = targetName.ifBlank { stringResource(R.string.care_device) },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -199,7 +201,7 @@ fun WhatsAppChatView(
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = "متصل الآن ومتاح للمراسلة",
+                            text = stringResource(R.string.online_available),
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFFD1FAE5)
                         )
@@ -240,7 +242,7 @@ fun WhatsAppChatView(
                         shadowElevation = 1.dp
                     ) {
                         Text(
-                            text = "اليوم",
+                            text = stringResource(R.string.today),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF54656F),
@@ -271,14 +273,14 @@ fun WhatsAppChatView(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "جاري تسجيل رسالة صوتية... (${voiceDurationSeconds}s)",
+                            text = stringResource(R.string.recording_voice, voiceDurationSeconds),
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF991B1B)
                         )
                     }
                     Text(
-                        text = "اضغط على زر الميكروفون للإرسال",
+                        text = stringResource(R.string.tap_mic_to_send),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF991B1B)
                     )
@@ -297,7 +299,7 @@ fun WhatsAppChatView(
             OutlinedTextField(
                 value = textInput,
                 onValueChange = { textInput = it },
-                placeholder = { Text("مراسلة...", color = Color(0xFF8696A0), fontSize = 15.sp) },
+                placeholder = { Text(stringResource(R.string.message_hint), color = Color(0xFF8696A0), fontSize = 15.sp) },
                 shape = RoundedCornerShape(26.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = Color.White,
@@ -322,7 +324,7 @@ fun WhatsAppChatView(
             ) {
                 Icon(
                     imageVector = Icons.Default.AddPhotoAlternate,
-                    contentDescription = "إرسال صورة",
+                    contentDescription = stringResource(R.string.send_photo),
                     tint = Color(0xFF00A884),
                     modifier = Modifier.size(28.dp)
                 )
@@ -346,7 +348,7 @@ fun WhatsAppChatView(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "إرسال",
+                            contentDescription = stringResource(R.string.send),
                             tint = Color.White,
                             modifier = Modifier.size(22.dp)
                         )
@@ -367,7 +369,7 @@ fun WhatsAppChatView(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (isRecording) Icons.Default.Stop else Icons.Default.Mic,
-                            contentDescription = "تسجيل صوتي",
+                            contentDescription = stringResource(R.string.voice_record),
                             tint = Color.White,
                             modifier = Modifier.size(24.dp)
                         )
@@ -409,7 +411,7 @@ private fun WhatsAppMessageBubble(
                 // Sender label if incoming
                 if (!isFromCaregiver) {
                     Text(
-                        text = message.senderName.ifBlank { "المريض / الطفل" },
+                        text = message.senderName.ifBlank { stringResource(R.string.patient_or_child) },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF0284C7),
@@ -422,7 +424,7 @@ private fun WhatsAppMessageBubble(
                 if (!message.imageUrl.isNullOrBlank()) {
                     coil.compose.AsyncImage(
                         model = message.imageUrl,
-                        contentDescription = "صورة مرسلة",
+                        contentDescription = stringResource(R.string.sent_photo),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -446,7 +448,7 @@ private fun WhatsAppMessageBubble(
                     if (imageBitmap != null) {
                         Image(
                             bitmap = imageBitmap,
-                            contentDescription = "صورة مرسلة",
+                            contentDescription = stringResource(R.string.sent_photo),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -494,7 +496,7 @@ private fun WhatsAppMessageBubble(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "رسالة صوتية • 0:0${message.audioDurationSeconds}",
+                                text = stringResource(R.string.voice_message_len, "%d:%02d".format(message.audioDurationSeconds / 60, message.audioDurationSeconds % 60)),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFF64748B),
                                 fontSize = 11.sp

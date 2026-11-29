@@ -17,6 +17,8 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.example.i18n.str
+import com.example.R
 
 /** Builds a PDF of the last 7 days of events and the medicine schedule, to share with a doctor. */
 object CareReportPdf {
@@ -29,22 +31,22 @@ object CareReportPdf {
         val since = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
         val dateFmt = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US)
         val lines = mutableListOf<Pair<String, Boolean>>() // text, isHeading
-        lines += "تقرير الرعاية: ${device.effectiveDisplayName}" to true
-        lines += "تاريخ الإنشاء: ${dateFmt.format(Date())} • آخر 7 أيام" to false
+        lines += str(R.string.pdf_title, device.effectiveDisplayName) to true
+        lines += str(R.string.pdf_created, dateFmt.format(Date())) to false
         lines += "" to false
-        lines += "جدول الأدوية" to true
-        if (medicines.isEmpty()) lines += "لا يوجد" to false
+        lines += str(R.string.pdf_medicines) to true
+        if (medicines.isEmpty()) lines += str(R.string.none) to false
         medicines.forEach { m ->
             val last = if (m.lastTakenAt > 0) dateFmt.format(Date(m.lastTakenAt)) else "—"
-            lines += "• ${m.formattedTime}  ${m.name}  ${m.dosage}  (آخر تأكيد: $last)" to false
+            lines += str(R.string.pdf_medicine_row, m.formattedTime, m.name, m.dosage, last) to false
         }
         lines += "" to false
         val recent = logs.filter { it.timestamp >= since }.sortedByDescending { it.timestamp }
         val counts = recent.groupingBy { it.eventType }.eachCount()
-        lines += "ملخص الأحداث" to true
-        lines += "سقوط: ${counts["FALL"] ?: 0} • طلبات: ${counts["REQUEST"] ?: 0} • بكاء: ${counts["CRY"] ?: 0} • أدوية فائتة: ${counts["MEDICINE_MISSED"] ?: 0}" to false
+        lines += str(R.string.pdf_event_summary) to true
+        lines += str(R.string.pdf_counts, counts["FALL"] ?: 0, counts["REQUEST"] ?: 0, counts["CRY"] ?: 0, counts["MEDICINE_MISSED"] ?: 0) to false
         lines += "" to false
-        lines += "سجل الأحداث" to true
+        lines += str(R.string.pdf_event_log) to true
         recent.forEach { lines += "${dateFmt.format(Date(it.timestamp))}  ${it.title}  ${it.details}" to false }
 
         val doc = PdfDocument()
@@ -58,7 +60,7 @@ object CareReportPdf {
         for ((text, isHeading) in lines) {
             val layout = StaticLayout.Builder.obtain(text.ifEmpty { " " }, 0, text.ifEmpty { " " }.length, if (isHeading) heading else body, width)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_RTL)
+                .setTextDirection(if (com.example.i18n.AppLocale.isArabic) TextDirectionHeuristics.FIRSTSTRONG_RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR)
                 .build()
             if (y + layout.height > PAGE_H - MARGIN) {
                 doc.finishPage(page)
@@ -87,6 +89,6 @@ object CareReportPdf {
             .setType("application/pdf")
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        context.startActivity(Intent.createChooser(send, "مشاركة تقرير الرعاية").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(Intent.createChooser(send, str(R.string.pdf_share)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }

@@ -114,6 +114,7 @@ import com.example.util.NumberUtils
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.example.i18n.str
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -279,31 +280,31 @@ fun MonitorDashboardScreen(
                         selected = activeTab == 0,
                         onClick = { onTabSelected(0) },
                         icon = { Icon(imageVector = Icons.Default.Sensors, contentDescription = null) },
-                        label = { Text("المراقبة", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        label = { Text(stringResource(R.string.tab_monitoring), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                     )
                     NavigationBarItem(
                         selected = activeTab == 1,
                         onClick = { onTabSelected(1) },
                         icon = { Icon(imageVector = Icons.Default.Message, contentDescription = null) },
-                        label = { Text("محادثة واتساب", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        label = { Text(stringResource(R.string.tab_chat), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                     )
                     NavigationBarItem(
                         selected = activeTab == 2,
                         onClick = { onTabSelected(2) },
                         icon = { Icon(imageVector = Icons.Default.Medication, contentDescription = null) },
-                        label = { Text("الأدوية", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        label = { Text(stringResource(R.string.tab_medicines), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                     )
                     NavigationBarItem(
                         selected = activeTab == 3,
                         onClick = { onTabSelected(3) },
                         icon = { Icon(imageVector = Icons.Default.PersonAdd, contentDescription = null) },
-                        label = { Text("الفريق", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        label = { Text(stringResource(R.string.tab_team), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                     )
                     NavigationBarItem(
                         selected = activeTab == 4,
                         onClick = { onTabSelected(4) },
                         icon = { Icon(imageVector = Icons.Default.History, contentDescription = null) },
-                        label = { Text("السجل", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                        label = { Text(stringResource(R.string.tab_log), fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                     )
                 }
             }
@@ -321,14 +322,14 @@ fun MonitorDashboardScreen(
                 ExtendedFloatingActionButton(
                     onClick = { onOpenAddMedicine(true) },
                     icon = { Icon(imageVector = Icons.Default.Add, contentDescription = null) },
-                    text = { Text("إضافة موعد دواء") },
+                    text = { Text(stringResource(R.string.add_medicine)) },
                     shape = RoundedCornerShape(16.dp)
                 )
             } else if (activeTab == 3) {
                 ExtendedFloatingActionButton(
                     onClick = { onOpenAddMember(true) },
                     icon = { Icon(imageVector = Icons.Default.PersonAdd, contentDescription = null) },
-                    text = { Text("إضافة عضو للفريق") },
+                    text = { Text(stringResource(R.string.add_team_member)) },
                     shape = RoundedCornerShape(16.dp)
                 )
             }
@@ -365,7 +366,7 @@ fun MonitorDashboardScreen(
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Column {
                                         Text(
-                                            text = "طلب مباشر: ${req.title}",
+                                            text = stringResource(R.string.live_request, req.title),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color(0xFF92400E)
@@ -382,7 +383,7 @@ fun MonitorDashboardScreen(
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Text("تم التلبية ✓", fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.request_handled), fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -464,7 +465,7 @@ fun MonitorDashboardScreen(
                     onOpenSendReminder = onOpenSendReminderDialog
                 )
                 1 -> WhatsAppChatView(
-                    targetName = selectedDevice?.effectiveDisplayName ?: "جهاز المريض",
+                    targetName = selectedDevice?.effectiveDisplayName ?: stringResource(R.string.patient_device),
                     messages = messages,
                     isRecording = isRecordingVoice,
                     isPlaying = isPlayingVoice,
@@ -513,7 +514,7 @@ fun MonitorDashboardScreen(
 
     if (showSendReminderDialog) {
         SendReminderCardDialog(
-            targetDeviceName = selectedDevice?.effectiveDisplayName ?: "جهاز الرعاية",
+            targetDeviceName = selectedDevice?.effectiveDisplayName ?: stringResource(R.string.care_device),
             onDismiss = onDismissSendReminderDialog,
             onConfirm = onSendReminderCard
         )
@@ -558,14 +559,14 @@ private fun LiveDevicesTabContent(
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
-                Text(text = "لا توجد أجهزة رعاية مقترنة حتى الآن", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(text = stringResource(R.string.no_devices_yet), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(text = "اضغط على زر (+) لربط جهاز طفل أو مريض عبر الرمز المكون من 6 أرقام", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                Text(text = stringResource(R.string.no_devices_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                 Spacer(modifier = Modifier.height(20.dp))
                 Button(onClick = onOpenPairDialog, shape = RoundedCornerShape(12.dp)) {
                     Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("ربط جهاز جديد الآن")
+                    Text(stringResource(R.string.link_device_now))
                 }
             }
         }
@@ -652,13 +653,13 @@ private fun CareDeviceLiveCard(
                             IconButton(onClick = onOpenEditName, modifier = Modifier.size(28.dp)) {
                                 Icon(
                                     imageVector = Icons.Default.Edit,
-                                    contentDescription = "تعديل الاسم",
+                                    contentDescription = stringResource(R.string.edit_name),
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
-                        Text(text = if (isChild) "وضع مراقبة الطفل" else "وضع رعاية المريض والمسن", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(text = if (isChild) stringResource(R.string.child_monitor_mode) else stringResource(R.string.elder_care_mode), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
 
@@ -680,7 +681,7 @@ private fun CareDeviceLiveCard(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(imageVector = Icons.Default.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp), tint = if (isLoudNoise) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = if (isLoudNoise && isChild) "صوت بكاء مرتفع!" else "مستوى الصوت الحقيقي في الغرفة", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = if (isLoudNoise) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(text = if (isLoudNoise && isChild) stringResource(R.string.loud_crying) else stringResource(R.string.room_sound_level), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = if (isLoudNoise) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(text = "${device.currentDb} dB", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = if (isLoudNoise) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                 }
@@ -713,13 +714,13 @@ private fun CareDeviceLiveCard(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "موقع الجهاز الحالي (GPS للاطمئنان):",
+                                text = stringResource(R.string.device_location),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF0F172A)
                             )
                             Text(
-                                text = "خط العرض: ${String.format(Locale.US, "%.4f", device.latitude)} • خط الطول: ${String.format(Locale.US, "%.4f", device.longitude)}",
+                                text = stringResource(R.string.lat_lng, String.format(Locale.US, "%.4f", device.latitude), String.format(Locale.US, "%.4f", device.longitude)),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFF475569)
                             )
@@ -744,12 +745,12 @@ private fun CareDeviceLiveCard(
                 ) {
                     Icon(imageVector = Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("إرسال بطاقة تذكير", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(stringResource(R.string.send_reminder_card), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(selected = isChild, onClick = { onSwitchMode(CareMode.CHILD) }, label = { Text("طفل", fontSize = 11.sp) })
-                    FilterChip(selected = !isChild, onClick = { onSwitchMode(CareMode.ELDER) }, label = { Text("مسن", fontSize = 11.sp) })
+                    FilterChip(selected = isChild, onClick = { onSwitchMode(CareMode.CHILD) }, label = { Text(stringResource(R.string.child), fontSize = 11.sp) })
+                    FilterChip(selected = !isChild, onClick = { onSwitchMode(CareMode.ELDER) }, label = { Text(stringResource(R.string.elder), fontSize = 11.sp) })
                     IconButton(onClick = onUnlink, modifier = Modifier.size(32.dp)) {
                         Icon(imageVector = Icons.Default.Delete, contentDescription = "Unlink", tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
                     }
@@ -768,14 +769,14 @@ private fun MedicinesTabContent(medicines: List<MedicineSchedule>, onOpenAddMedi
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(imageVector = Icons.Default.Medication, contentDescription = null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
                 Spacer(modifier = Modifier.height(16.dp))
-                Text(text = "لا توجد أدوية أو روتين مجدول", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(text = stringResource(R.string.no_medicines), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(text = "قم بجدولة أدوية المريض أو روتين الطفل لتصل كتنبيهات فورية على جهازه", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                Text(text = stringResource(R.string.no_medicines_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                 Spacer(modifier = Modifier.height(20.dp))
                 Button(onClick = onOpenAddMedicine, shape = RoundedCornerShape(12.dp)) {
                     Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("إضافة موعد دواء الآن")
+                    Text(stringResource(R.string.add_medicine_now))
                 }
             }
         }
@@ -789,7 +790,7 @@ private fun MedicinesTabContent(medicines: List<MedicineSchedule>, onOpenAddMedi
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(text = med.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text(text = "الجرعة: ${med.dosage} • الموعد: ${med.formattedTime}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(text = stringResource(R.string.dose_at_time, med.dosage, med.formattedTime), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         Surface(shape = CircleShape, color = if (med.isTakenToday) Color(0xFF10B981) else Color(0xFFF1F5F9), modifier = Modifier.size(36.dp)) {
@@ -812,9 +813,9 @@ private fun CareTeamTabContent(members: List<CaregiverMember>, onOpenAddMember: 
         item {
             Surface(color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Text(text = "إدارة فريق الرعاية وتحديد الصلاحيات", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Text(text = stringResource(R.string.team_title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text(text = "يمكنك تفويض مساعدين (ممرضة، مربية، طبيب، أو زائر مؤقت) مع تحديد صلاحياتهم ومدة الدخول بالساعات أو الأيام.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    Text(text = stringResource(R.string.team_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                 }
             }
         }
@@ -823,12 +824,12 @@ private fun CareTeamTabContent(members: List<CaregiverMember>, onOpenAddMember: 
             item {
                 Box(modifier = Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(text = "لا يوجد أعضاء مضافون حتى الآن", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(text = stringResource(R.string.no_team_members), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(12.dp))
                         OutlinedButton(onClick = onOpenAddMember) {
                             Icon(imageVector = Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("إضافة ممرضة أو طبيب أو زائر")
+                            Text(stringResource(R.string.add_nurse_doctor_visitor))
                         }
                     }
                 }
@@ -839,11 +840,11 @@ private fun CareTeamTabContent(members: List<CaregiverMember>, onOpenAddMember: 
                     Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column {
                             Text(text = member.email, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(text = "الدور: ${member.role.labelAr}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                            Text(text = if (member.durationHours > 0) "المدة المتبقية: ${member.durationHours} ساعة" else "وصول دائم", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(text = stringResource(R.string.role_label, member.role.label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                            Text(text = if (member.durationHours > 0) stringResource(R.string.time_left_hours, member.durationHours) else stringResource(R.string.permanent_access), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = { onRemoveMember(member.userId) }) {
-                            Icon(imageVector = Icons.Default.Close, contentDescription = "إلغاء الصلاحية", tint = MaterialTheme.colorScheme.error)
+                            Icon(imageVector = Icons.Default.Close, contentDescription = stringResource(R.string.revoke_access), tint = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -866,20 +867,20 @@ private fun CareToolsRow(
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = onGenerateSummary, enabled = !isSummaryLoading, modifier = Modifier.weight(1f)) {
-                Text(if (isSummaryLoading) "جارٍ التلخيص…" else "✨ ملخص اليوم", fontSize = 12.sp)
+                Text(if (isSummaryLoading) stringResource(R.string.summarizing) else stringResource(R.string.daily_summary), fontSize = 12.sp)
             }
             OutlinedButton(onClick = onExportReport, modifier = Modifier.weight(1f)) {
-                Text("📄 تقرير PDF", fontSize = 12.sp)
+                Text(stringResource(R.string.pdf_report), fontSize = 12.sp)
             }
             OutlinedButton(onClick = onRequestSnapshot, modifier = Modifier.weight(1f)) {
-                Text("📷 طلب صورة", fontSize = 12.sp)
+                Text(stringResource(R.string.request_photo), fontSize = 12.sp)
             }
         }
         if (!latestSnapshotUrl.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(8.dp))
             coil.compose.AsyncImage(
                 model = latestSnapshotUrl,
-                contentDescription = "آخر صورة",
+                contentDescription = stringResource(R.string.latest_photo),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(12.dp))
             )
@@ -891,7 +892,7 @@ private fun CareToolsRow(
 private fun LogsTabContent(logs: List<CareLogEntry>) {
     if (logs.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text(text = "لا توجد أحداث مسجلة حتى الآن", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(text = stringResource(R.string.no_events_yet), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     } else {
         val dateFormat = SimpleDateFormat("dd/MM hh:mm a", Locale.getDefault())
@@ -956,7 +957,7 @@ private fun PairDeviceDialog(isLoading: Boolean, errorMessage: String?, onDismis
                     )
                 }
                 Spacer(modifier = Modifier.height(12.dp))
-                OutlinedTextField(value = nickname, onValueChange = { nickname = it }, label = { Text(stringResource(R.string.device_name_label)) }, placeholder = { Text("غرفة الطفل / غرفة الوالد") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().testTag("device_nickname_input"))
+                OutlinedTextField(value = nickname, onValueChange = { nickname = it }, label = { Text(stringResource(R.string.device_name_label)) }, placeholder = { Text(stringResource(R.string.nickname_hint)) }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().testTag("device_nickname_input"))
                 if (errorMessage != null) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(text = errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -988,25 +989,25 @@ private fun AddMedicineDialog(onDismiss: () -> Unit, onConfirm: (name: String, d
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("إضافة موعد دواء أو روتين", fontWeight = FontWeight.Bold) },
+        title = { Text(stringResource(R.string.add_medicine_or_routine), fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("اسم الدواء / الروتين") }, placeholder = { Text("دواء الضغط") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.medicine_name)) }, placeholder = { Text(stringResource(R.string.medicine_name_hint)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(value = dosage, onValueChange = { dosage = it }, label = { Text("الجرعة أو التفاصيل") }, placeholder = { Text("حبة واحدة بعد الطعام") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = dosage, onValueChange = { dosage = it }, label = { Text(stringResource(R.string.dose_or_details)) }, placeholder = { Text(stringResource(R.string.dose_hint)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(modifier = Modifier.height(12.dp))
-                Text("الموعد: ${String.format(Locale.US, "%02d:%02d", hour, minute)}", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.time_label, String.format(Locale.US, "%02d:%02d", hour, minute)), fontWeight = FontWeight.Bold)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    OutlinedButton(onClick = { hour = (hour + 1) % 24 }) { Text("الساعة: $hour") }
-                    OutlinedButton(onClick = { minute = (minute + 15) % 60 }) { Text("الدقيقة: $minute") }
+                    OutlinedButton(onClick = { hour = (hour + 1) % 24 }) { Text(stringResource(R.string.hour_label, hour)) }
+                    OutlinedButton(onClick = { minute = (minute + 15) % 60 }) { Text(stringResource(R.string.minute_label, minute)) }
                 }
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(name, dosage, hour, minute, isAutoSpeech) }, enabled = name.isNotBlank()) { Text("حفظ الموعد") }
+            Button(onClick = { onConfirm(name, dosage, hour, minute, isAutoSpeech) }, enabled = name.isNotBlank()) { Text(stringResource(R.string.save_schedule)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         }
     )
 }
@@ -1019,33 +1020,33 @@ private fun AddCareTeamMemberDialog(onDismiss: () -> Unit, onConfirm: (email: St
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("إضافة عضو لفريق الرعاية", fontWeight = FontWeight.Bold) },
+        title = { Text(stringResource(R.string.add_team_member_title), fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("البريد الإلكتروني للعضو") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text(stringResource(R.string.member_email)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Spacer(modifier = Modifier.height(12.dp))
-                Text("تحديد الدور والصلاحية:", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.choose_role_permission), fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(selected = selectedRole == CaregiverRole.NURSE, onClick = { selectedRole = CaregiverRole.NURSE }, label = { Text("ممرضة", fontSize = 11.sp) })
-                    FilterChip(selected = selectedRole == CaregiverRole.NANNY, onClick = { selectedRole = CaregiverRole.NANNY }, label = { Text("مربية", fontSize = 11.sp) })
-                    FilterChip(selected = selectedRole == CaregiverRole.DOCTOR, onClick = { selectedRole = CaregiverRole.DOCTOR }, label = { Text("طبيب", fontSize = 11.sp) })
-                    FilterChip(selected = selectedRole == CaregiverRole.VISITOR, onClick = { selectedRole = CaregiverRole.VISITOR }, label = { Text("زائر مؤقت", fontSize = 11.sp) })
+                    FilterChip(selected = selectedRole == CaregiverRole.NURSE, onClick = { selectedRole = CaregiverRole.NURSE }, label = { Text(stringResource(R.string.nurse), fontSize = 11.sp) })
+                    FilterChip(selected = selectedRole == CaregiverRole.NANNY, onClick = { selectedRole = CaregiverRole.NANNY }, label = { Text(stringResource(R.string.nanny), fontSize = 11.sp) })
+                    FilterChip(selected = selectedRole == CaregiverRole.DOCTOR, onClick = { selectedRole = CaregiverRole.DOCTOR }, label = { Text(stringResource(R.string.doctor), fontSize = 11.sp) })
+                    FilterChip(selected = selectedRole == CaregiverRole.VISITOR, onClick = { selectedRole = CaregiverRole.VISITOR }, label = { Text(stringResource(R.string.temp_visitor), fontSize = 11.sp) })
                 }
                 Spacer(modifier = Modifier.height(12.dp))
-                Text("مدة الصلاحية: ${if (durationHours > 0) "$durationHours ساعة" else "دائم"}", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.access_duration, if (durationHours > 0) stringResource(R.string.n_hours, durationHours) else stringResource(R.string.permanent)), fontWeight = FontWeight.Bold)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = durationHours == 8, onClick = { durationHours = 8 }, label = { Text("8 ساعات") })
-                    FilterChip(selected = durationHours == 24, onClick = { durationHours = 24 }, label = { Text("يوم واحد") })
-                    FilterChip(selected = durationHours == 168, onClick = { durationHours = 168 }, label = { Text("أسبوع") })
+                    FilterChip(selected = durationHours == 8, onClick = { durationHours = 8 }, label = { Text(stringResource(R.string.eight_hours)) })
+                    FilterChip(selected = durationHours == 24, onClick = { durationHours = 24 }, label = { Text(stringResource(R.string.one_day)) })
+                    FilterChip(selected = durationHours == 168, onClick = { durationHours = 168 }, label = { Text(stringResource(R.string.one_week)) })
                 }
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(email, selectedRole, durationHours) }, enabled = email.isNotBlank()) { Text("إضافة وتفويض") }
+            Button(onClick = { onConfirm(email, selectedRole, durationHours) }, enabled = email.isNotBlank()) { Text(stringResource(R.string.add_and_delegate)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         }
     )
 }
@@ -1060,11 +1061,11 @@ private fun EditPatientNameDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("تحديد اسم المريض أو الطفل", fontWeight = FontWeight.Bold) },
+        title = { Text(stringResource(R.string.set_patient_name), fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "سيظهر هذا الاسم مباشرة على شاشة هاتف المريض أو الطفل وفي الإشعارات:",
+                    text = stringResource(R.string.set_patient_name_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1072,8 +1073,8 @@ private fun EditPatientNameDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("اسم المريض / الطفل") },
-                    placeholder = { Text("مثال: الجد محمد، الطفل أحمد") },
+                    label = { Text(stringResource(R.string.patient_name)) },
+                    placeholder = { Text(stringResource(R.string.patient_name_hint)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1084,11 +1085,11 @@ private fun EditPatientNameDialog(
                 onClick = { onConfirm(name.trim()) },
                 enabled = name.isNotBlank()
             ) {
-                Text("حفظ الاسم")
+                Text(stringResource(R.string.save_name))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         }
     )
 }
@@ -1101,11 +1102,11 @@ private fun SendReminderCardDialog(
 ) {
     val presets = remember {
         listOf(
-            Triple("شرب الماء", "تذكير بشرب كوب من الماء لترطيب الجسم 💧", "💧"),
-            Triple("أخذ الدواء", "حان موعد تناول جرعة الدواء المحددة 💊", "💊"),
-            Triple("المشي والحركة", "حان وقت المشي الخفيف وتنشيط الدورة الدموية 🚶", "🚶"),
-            Triple("تعديل الجلسة", "من فضلك غير وضعية جلوسك للراحة 🪑", "🪑"),
-            Triple("وجبة خفيفة", "تناول وجبة خفيفة ومغذية 🍲", "🍲")
+            Triple(str(R.string.preset_water), str(R.string.preset_water_msg), "💧"),
+            Triple(str(R.string.preset_medicine), str(R.string.preset_medicine_msg), "💊"),
+            Triple(str(R.string.preset_walk), str(R.string.preset_walk_msg), "🚶"),
+            Triple(str(R.string.preset_posture), str(R.string.preset_posture_msg), "🪑"),
+            Triple(str(R.string.preset_snack), str(R.string.preset_snack_msg), "🍲")
         )
     }
     var customTitle by remember { mutableStateOf("") }
@@ -1118,10 +1119,10 @@ private fun SendReminderCardDialog(
         modifier = Modifier.testTag("send_reminder_dialog"),
         title = {
             Column {
-                Text("إرسال بطاقة تذكير", fontWeight = FontWeight.Bold, modifier = Modifier.testTag("send_reminder_dialog_title"))
+                Text(stringResource(R.string.send_reminder_card), fontWeight = FontWeight.Bold, modifier = Modifier.testTag("send_reminder_dialog_title"))
                 if (targetDeviceName.isNotBlank()) {
                     Text(
-                        text = "إلى: $targetDeviceName",
+                        text = stringResource(R.string.to_target, targetDeviceName),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Medium
@@ -1134,7 +1135,7 @@ private fun SendReminderCardDialog(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "اختر تذكيراً سريعاً أو اكتب عنواناً مخصصاً يظهر كبطاقة بارزة على شاشته:",
+                    text = stringResource(R.string.reminder_pick_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1189,8 +1190,8 @@ private fun SendReminderCardDialog(
                             selectedPreset = null
                         }
                     },
-                    label = { Text("عنوان التذكير") },
-                    placeholder = { Text("مثال: شرب الماء، قياس الضغط") },
+                    label = { Text(stringResource(R.string.reminder_title)) },
+                    placeholder = { Text(stringResource(R.string.reminder_title_hint)) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("reminder_title_input")
@@ -1201,8 +1202,8 @@ private fun SendReminderCardDialog(
                 OutlinedTextField(
                     value = customMessage,
                     onValueChange = { customMessage = it },
-                    label = { Text("تفاصيل التذكير (اختياري)") },
-                    placeholder = { Text("اكتب رسالة توضيحية تظهر للمريض...") },
+                    label = { Text(stringResource(R.string.reminder_details)) },
+                    placeholder = { Text(stringResource(R.string.reminder_details_hint)) },
                     maxLines = 3,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("reminder_message_input")
@@ -1222,11 +1223,11 @@ private fun SendReminderCardDialog(
             ) {
                 Icon(imageVector = Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("إرسال التذكير الآن", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.send_reminder_now), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.testTag("dismiss_send_reminder_button")) { Text("إلغاء") }
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("dismiss_send_reminder_button")) { Text(stringResource(R.string.cancel)) }
         }
     )
 }

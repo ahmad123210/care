@@ -22,6 +22,8 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import com.example.i18n.str
+import com.example.R
 
 /** Home-screen SOS button for the patient's phone. */
 class SosWidget : GlanceAppWidget() {
@@ -38,7 +40,7 @@ class SosWidget : GlanceAppWidget() {
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "🚨 نداء عاجل",
+                    text = str(R.string.sos_widget_text),
                     style = TextStyle(color = ColorProvider(Color.White), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 )
             }

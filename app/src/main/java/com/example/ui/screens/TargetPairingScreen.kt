@@ -100,7 +100,7 @@ fun TargetPairingScreen(
                 actions = {
                     TextButton(onClick = onBackToRoles) {
                         Text(
-                            text = "الرئيسية",
+                            text = stringResource(R.string.home),
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -369,7 +369,7 @@ fun TargetPairingScreen(
                             text = if (isPaired) {
                                 stringResource(R.string.target_paired_status)
                             } else {
-                                "جاهز للاقتران - بانتظار هاتف الراعي"
+                                stringResource(R.string.ready_to_pair)
                             },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
@@ -382,7 +382,7 @@ fun TargetPairingScreen(
                                     device?.pairedMonitorIds?.joinToString(", ") ?: ""
                                 )
                             } else {
-                                "افتح هاتف الراعي أو المعاينة واكتب الرمز أعلاه"
+                                stringResource(R.string.open_caregiver_enter_code)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -409,7 +409,7 @@ fun TargetPairingScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "المستشعرات الحية (رصد مباشر)",
+                            text = stringResource(R.string.live_sensors),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -418,7 +418,7 @@ fun TargetPairingScreen(
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
                         ) {
                             Text(
-                                text = "نشط 🟢",
+                                text = stringResource(R.string.active_green),
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -444,7 +444,7 @@ fun TargetPairingScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "مستوى صوت الميكروفون:",
+                                text = stringResource(R.string.mic_level),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -484,12 +484,12 @@ fun TargetPairingScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "حساس الحركة والسقوط:",
+                                text = stringResource(R.string.motion_sensor),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
                         Text(
-                            text = device?.movementStatus ?: "هادئ",
+                            text = com.example.data.model.MovementStatus.label(device?.movementStatus),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = if (device?.isFallDetected == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
@@ -516,7 +516,7 @@ fun TargetPairingScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "الرجوع لاختيار دور الراعي (المراقب)",
+                    text = stringResource(R.string.back_to_role),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Bold
                 )

@@ -72,6 +72,8 @@ import com.example.data.model.MedicineSchedule
 import com.example.data.model.QuickRequestType
 import com.example.ui.components.FloatingVoicePlayerView
 import com.example.ui.components.WhatsAppChatView
+import androidx.compose.ui.res.stringResource
+import com.example.R
 
 /**
  * High-accessibility, high-contrast interaction screen designed for
@@ -117,7 +119,7 @@ fun PatientInteractionScreen(
     Scaffold(
         topBar = {
             PatientTopStatusBar(
-                deviceName = device?.effectiveDisplayName ?: "جهاز المريض",
+                deviceName = device?.effectiveDisplayName ?: stringResource(R.string.patient_device),
                 batteryLevel = device?.batteryLevel ?: 100,
                 isVoiceCommandActive = isVoiceCommandActive,
                 onToggleVoiceCommand = onToggleVoiceCommand,
@@ -143,13 +145,13 @@ fun PatientInteractionScreen(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
                         icon = { Icon(imageVector = Icons.Default.TouchApp, contentDescription = null, modifier = Modifier.size(24.dp)) },
-                        label = { Text("الطلبات والمحادثة المباشرة", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                        label = { Text(stringResource(R.string.tab_requests_live), fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
                         icon = { Icon(imageVector = Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(24.dp)) },
-                        label = { Text("محادثة واتساب مع الراعي", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                        label = { Text(stringResource(R.string.tab_chat_caregiver), fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                     )
                 }
             }
@@ -164,7 +166,7 @@ fun PatientInteractionScreen(
                     .padding(paddingValues)
             ) {
                 WhatsAppChatView(
-                    targetName = "الراعي / الأسرة",
+                    targetName = stringResource(R.string.caregiver_family),
                     messages = messages,
                     isRecording = isRecordingVoice,
                     isPlaying = isPlayingVoice,
@@ -203,7 +205,7 @@ fun PatientInteractionScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "تذكير من الراعي: ${rem.title}",
+                                        text = stringResource(R.string.reminder_from_caregiver, rem.title),
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF92400E)
@@ -223,7 +225,7 @@ fun PatientInteractionScreen(
                                 ) {
                                     Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("تم ✓", fontWeight = FontWeight.Bold)
+                                    Text(stringResource(R.string.done_check), fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -251,7 +253,7 @@ fun PatientInteractionScreen(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = "تم إرسال طلبك (${req.titleAr}) للراعي وظهر في شاشته بنجاح!",
+                                    text = stringResource(R.string.request_sent_ok, req.title),
                                     style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
@@ -299,13 +301,13 @@ fun PatientInteractionScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "رسالة من الراعي: ${latestCaregiverMsg.text}",
+                                    text = stringResource(R.string.message_from_caregiver, latestCaregiverMsg.text),
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF1E3A8A)
                                 )
                                 Text(
-                                    text = if (latestCaregiverMsg.hasAudio) "اضغط لسماع التسجيل الصوتي" else "اضغط لفتح المحادثة والرد",
+                                    text = if (latestCaregiverMsg.hasAudio) stringResource(R.string.tap_to_listen) else stringResource(R.string.tap_to_open_chat),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFF2563EB)
                                 )
@@ -336,13 +338,13 @@ fun PatientInteractionScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column {
                                     Text(
-                                        text = "موعد الدواء: ${pendingMedicine.name}",
+                                        text = stringResource(R.string.medicine_time, pendingMedicine.name),
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF92400E)
                                     )
                                     Text(
-                                        text = "الجرعة: ${pendingMedicine.dosage} • ${pendingMedicine.formattedTime}",
+                                        text = stringResource(R.string.dose_and_time, pendingMedicine.dosage, pendingMedicine.formattedTime),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color(0xFFB45309)
                                     )
@@ -356,7 +358,7 @@ fun PatientInteractionScreen(
                             ) {
                                 Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("أخذت الدواء", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.i_took_medicine), fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -379,7 +381,7 @@ fun PatientInteractionScreen(
 
                 // High-Contrast Interactive Pictorial Grid for quick requests
                 Text(
-                    text = "المس ما تحتاجه مباشرة:",
+                    text = stringResource(R.string.tap_what_you_need),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF1E293B),
@@ -458,13 +460,13 @@ private fun PatientIntercomBar(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = if (isActive) "جاري التحدث المباشر..." else "تحدث مباشر (Walkie-Talkie)",
+                        text = if (isActive) stringResource(R.string.live_talk_on) else stringResource(R.string.live_talk),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (isActive) Color(0xFF991B1B) else Color(0xFF065F46)
                     )
                     Text(
-                        text = if (isActive) "صوتك مسموع الآن على هاتف الراعي" else "اضغط هنا ليسمع الراعي صوتك فوراً",
+                        text = if (isActive) stringResource(R.string.voice_heard_now) else stringResource(R.string.tap_to_be_heard),
                         style = MaterialTheme.typography.bodySmall,
                         color = if (isActive) Color(0xFFB91C1C) else Color(0xFF047857)
                     )
@@ -481,7 +483,7 @@ private fun PatientIntercomBar(
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Text(
-                    text = if (isActive) "إنهاء التحدث" else "تحدث الآن",
+                    text = if (isActive) stringResource(R.string.end_talk) else stringResource(R.string.talk_now),
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -538,7 +540,7 @@ private fun PatientTopStatusBar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Hearing,
-                        contentDescription = "الأوامر الصوتية",
+                        contentDescription = stringResource(R.string.voice_commands),
                         tint = if (isVoiceCommandActive) Color(0xFF10B981) else Color(0xFF64748B)
                     )
                 }
@@ -574,7 +576,7 @@ private fun PatientTopStatusBar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Settings,
-                        contentDescription = "الإعدادات",
+                        contentDescription = stringResource(R.string.settings),
                         tint = Color(0xFF64748B)
                     )
                 }
@@ -615,7 +617,7 @@ private fun PatientRequestCard(
             Text(text = request.iconEmoji, fontSize = 30.sp)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = request.titleAr,
+                text = request.title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.ExtraBold,
                 color = textColor,

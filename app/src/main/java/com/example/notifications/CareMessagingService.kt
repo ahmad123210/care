@@ -17,6 +17,7 @@ import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import com.example.i18n.str
 
 /**
  * Receives push alerts sent by the Cloud Functions in /functions (fall, SOS,
@@ -32,7 +33,7 @@ class CareMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
-        val title = data["title"] ?: message.notification?.title ?: "تنبيه من العناية"
+        val title = data["title"] ?: message.notification?.title ?: str(R.string.notif_default_title)
         val body = data["body"] ?: message.notification?.body ?: ""
         val urgent = data["priority"] == "urgent"
         show(title, body, urgent, data["deviceId"].orEmpty())

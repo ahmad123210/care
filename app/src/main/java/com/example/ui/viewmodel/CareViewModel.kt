@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import com.example.i18n.str
+import com.example.R
 
 data class CareUiState(
     val currentRole: AppRole? = null,
@@ -138,7 +140,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 deviceId = userPrefs.targetDeviceId.value,
                 mode = userPrefs.currentMode.value,
                 patientDisplayName = savedPatientName,
-                name = savedPatientName.ifBlank { if (userPrefs.currentMode.value == CareMode.CHILD) "الطفل" else "المريض" },
+                name = savedPatientName.ifBlank { if (userPrefs.currentMode.value == CareMode.CHILD) str(R.string.the_child) else str(R.string.the_patient) },
                 isMonitoringActive = true
             ),
             // The Firebase Auth SDK session is the source of truth; Firestore requests use it.
@@ -276,6 +278,9 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLanguage(language: AppLanguage) {
         userPrefs.setLanguage(language)
+        com.example.i18n.AppLocale.apply(getApplication(), language)
+        // Push alerts are written by the server in the language saved with the token.
+        _uiState.value.session.takeIf { it.isAuthenticated }?.let { registerPushToken(it.userId) }
     }
 
     fun selectRole(role: AppRole) {
@@ -313,7 +318,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signIn(email: String, pass: String) {
         if (email.isBlank() || pass.isBlank()) {
-            _uiState.value = _uiState.value.copy(authErrorMessage = "يرجى إدخال البريد الإلكتروني وكلمة المرور")
+            _uiState.value = _uiState.value.copy(authErrorMessage = str(R.string.enter_email_password))
             return
         }
         viewModelScope.launch {
@@ -332,7 +337,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isAuthLoading = false,
-                    authErrorMessage = err.localizedMessage ?: "فشل تسجيل الدخول."
+                    authErrorMessage = err.localizedMessage ?: str(R.string.sign_in_failed)
                 )
             }
         }
@@ -340,15 +345,15 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signUp(email: String, pass: String, confirmPass: String) {
         if (email.isBlank() || pass.isBlank()) {
-            _uiState.value = _uiState.value.copy(authErrorMessage = "يرجى ملء جميع الحقول")
+            _uiState.value = _uiState.value.copy(authErrorMessage = str(R.string.fill_all_fields))
             return
         }
         if (pass != confirmPass) {
-            _uiState.value = _uiState.value.copy(authErrorMessage = "كلمتا المرور غير متطابقتين")
+            _uiState.value = _uiState.value.copy(authErrorMessage = str(R.string.passwords_mismatch))
             return
         }
         if (pass.length < 6) {
-            _uiState.value = _uiState.value.copy(authErrorMessage = "يجب أن تتكون كلمة المرور من 6 أحرف على الأقل")
+            _uiState.value = _uiState.value.copy(authErrorMessage = str(R.string.password_too_short))
             return
         }
         viewModelScope.launch {
@@ -367,7 +372,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isAuthLoading = false,
-                    authErrorMessage = err.localizedMessage ?: "فشل إنشاء الحساب."
+                    authErrorMessage = err.localizedMessage ?: str(R.string.sign_up_failed)
                 )
             }
         }
@@ -390,7 +395,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isAuthLoading = false,
-                    authErrorMessage = err.localizedMessage ?: "فشل تسجيل الدخول بحساب Google"
+                    authErrorMessage = err.localizedMessage ?: str(R.string.google_sign_in_failed)
                 )
             }
         }
@@ -443,7 +448,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
     fun setHomeAtCurrentLocation(radiusM: Int) {
         val dev = _uiState.value.targetDevice ?: return
         if (dev.latitude == 0.0 && dev.longitude == 0.0) {
-            _uiState.value = _uiState.value.copy(targetErrorMessage = "لا يتوفر موقع حالي بعد. تأكد من إذن الموقع وانتظر دقيقة.")
+            _uiState.value = _uiState.value.copy(targetErrorMessage = str(R.string.no_location_yet))
             return
         }
         updateOwnDevice(
@@ -471,7 +476,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
         val devId = userPrefs.targetDeviceId.value
         viewModelScope.launch {
             deviceRepo.approvePairRequest(devId, request).onFailure { err ->
-                _uiState.value = _uiState.value.copy(targetErrorMessage = "تعذرت الموافقة: ${err.localizedMessage}")
+                _uiState.value = _uiState.value.copy(targetErrorMessage = str(R.string.approve_failed, err.localizedMessage.orEmpty()))
             }
         }
     }
@@ -494,7 +499,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             val deviceId = identity.getOrElse { err ->
                 _uiState.value = _uiState.value.copy(
                     isTargetLoading = false,
-                    targetErrorMessage = err.localizedMessage ?: "تعذر إنشاء هوية للجهاز"
+                    targetErrorMessage = err.localizedMessage ?: str(R.string.device_identity_failed)
                 )
                 return@launch
             }
@@ -533,7 +538,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isTargetLoading = false,
-                    targetErrorMessage = err.localizedMessage ?: "فشل تسجيل جهاز الهدف في Firebase"
+                    targetErrorMessage = err.localizedMessage ?: str(R.string.target_register_failed)
                 )
             }
 
@@ -602,13 +607,13 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
     fun sendQuickRequest(request: QuickRequestType) {
         val devId = userPrefs.targetDeviceId.value
         viewModelScope.launch {
-            audioManager.speakAloud(request.spokenPhraseAr)
+            audioManager.speakAloud(request.spokenPhrase)
 
             val activeReq = CareActiveRequest(
                 type = request.name,
-                title = request.titleAr,
+                title = request.title,
                 emoji = request.iconEmoji,
-                details = request.spokenPhraseAr,
+                details = request.spokenPhrase,
                 timestamp = System.currentTimeMillis(),
                 isResolved = false
             )
@@ -618,9 +623,9 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 id = "req_${System.currentTimeMillis()}",
                 deviceId = devId,
                 senderId = devId,
-                senderName = _uiState.value.targetDevice?.name ?: "جهاز المريض",
+                senderName = _uiState.value.targetDevice?.name ?: str(R.string.patient_device),
                 senderRole = "PATIENT",
-                text = "${request.iconEmoji} طلب: ${request.titleAr}",
+                text = str(R.string.request_message, request.iconEmoji, request.title),
                 timestamp = System.currentTimeMillis()
             )
             deviceRepo.sendMessage(msg)
@@ -630,8 +635,8 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 id = "log_${System.currentTimeMillis()}",
                 deviceId = devId,
                 eventType = "REQUEST",
-                title = "طلب مساعدة: ${request.titleAr}",
-                details = request.spokenPhraseAr,
+                title = str(R.string.help_request, request.title),
+                details = request.spokenPhrase,
                 timestamp = System.currentTimeMillis()
             )
             localRepo.logEvent(log)
@@ -673,9 +678,9 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                     id = "intercom_${System.currentTimeMillis()}",
                     deviceId = devId,
                     senderId = _uiState.value.session.userId.ifBlank { devId },
-                    senderName = if (senderRole == "PATIENT") "المريض (تحدث مباشر)" else "الراعي (تحدث مباشر)",
+                    senderName = if (senderRole == "PATIENT") str(R.string.patient_live) else str(R.string.caregiver_live),
                     senderRole = senderRole,
-                    text = "محادثة صوتية مباشرة ($durationSecs ثانية)",
+                    text = str(R.string.live_voice_message, durationSecs),
                     audioBase64 = base64,
                     audioDurationSeconds = durationSecs,
                     isAutoPlay = false,
@@ -722,9 +727,9 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                     id = "voice_${System.currentTimeMillis()}",
                     deviceId = devId,
                     senderId = _uiState.value.session.userId.ifBlank { devId },
-                    senderName = if (senderRole == "PATIENT") "المريض / الطفل" else (_uiState.value.session.email.ifBlank { "الراعي" }),
+                    senderName = if (senderRole == "PATIENT") str(R.string.patient_or_child) else (_uiState.value.session.email.ifBlank { str(R.string.the_caregiver) }),
                     senderRole = senderRole,
-                    text = "رسالة صوتية ($durationSecs ثانية)",
+                    text = str(R.string.voice_message_secs, durationSecs),
                     audioBase64 = base64,
                     audioDurationSeconds = durationSecs,
                     isAutoPlay = false,
@@ -740,8 +745,8 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                     id = "log_${System.currentTimeMillis()}",
                     deviceId = devId,
                     eventType = "VOICE",
-                    title = "رسالة صوتية جديدة",
-                    details = "تسجيل مدته $durationSecs ثانية",
+                    title = str(R.string.new_voice_message),
+                    details = str(R.string.recording_length, durationSecs),
                     timestamp = System.currentTimeMillis()
                 )
                 deviceRepo.publishLogEntry(log)
@@ -765,7 +770,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 id = "msg_${System.currentTimeMillis()}",
                 deviceId = devId,
                 senderId = if (senderRole == "PATIENT") devId else _uiState.value.session.userId,
-                senderName = if (senderRole == "PATIENT") "المريض / الطفل" else (_uiState.value.session.email.ifBlank { "الراعي" }),
+                senderName = if (senderRole == "PATIENT") str(R.string.patient_or_child) else (_uiState.value.session.email.ifBlank { str(R.string.the_caregiver) }),
                 senderRole = senderRole,
                 text = text,
                 isAutoPlay = false,
@@ -791,9 +796,9 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 id = "img_${System.currentTimeMillis()}",
                 deviceId = devId,
                 senderId = if (senderRole == "PATIENT") devId else _uiState.value.session.userId,
-                senderName = if (senderRole == "PATIENT") "المريض / الطفل" else (_uiState.value.session.email.ifBlank { "الراعي" }),
+                senderName = if (senderRole == "PATIENT") str(R.string.patient_or_child) else (_uiState.value.session.email.ifBlank { str(R.string.the_caregiver) }),
                 senderRole = senderRole,
-                text = caption.ifBlank { "صورة مشاركة 📷" },
+                text = caption.ifBlank { str(R.string.shared_photo) },
                 imageBase64 = base64Image,
                 isAutoPlay = false,
                 timestamp = System.currentTimeMillis()
@@ -805,8 +810,8 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 id = "log_${System.currentTimeMillis()}",
                 deviceId = devId,
                 eventType = "IMAGE",
-                title = "مشاركة صورة في الدردشة",
-                details = caption.ifBlank { "تم إرسال صورة جديدة" },
+                title = str(R.string.photo_shared_in_chat),
+                details = caption.ifBlank { str(R.string.new_photo_sent) },
                 timestamp = System.currentTimeMillis()
             )
             deviceRepo.publishLogEntry(log)
@@ -880,9 +885,9 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 id = "rem_msg_${System.currentTimeMillis()}",
                 deviceId = devId,
                 senderId = _uiState.value.session.userId,
-                senderName = "الراعي (بطاقة تذكير)",
+                senderName = str(R.string.caregiver_reminder_sender),
                 senderRole = "CAREGIVER",
-                text = "$emoji بطاقة تذكير: $title - $message",
+                text = str(R.string.reminder_card_message, emoji, title, message),
                 timestamp = System.currentTimeMillis()
             )
             deviceRepo.sendMessage(chatMsg)
@@ -924,15 +929,15 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             val saved = deviceRepo.saveMedicine(med)
             _uiState.value = _uiState.value.copy(
                 showAddMedicineDialog = false,
-                infoMessage = if (saved.isFailure) "تعذر حفظ الدواء: ${saved.exceptionOrNull()?.localizedMessage}" else null
+                infoMessage = if (saved.isFailure) str(R.string.medicine_save_failed, saved.exceptionOrNull()?.localizedMessage.orEmpty()) else null
             )
 
             val log = CareLogEntry(
                 id = "log_${System.currentTimeMillis()}",
                 deviceId = devId,
                 eventType = "MEDICINE",
-                title = "إضافة موعد دواء: $name",
-                details = "الجرعة: $dosage في الساعة ${med.formattedTime}",
+                title = str(R.string.medicine_added_log, name),
+                details = str(R.string.dose_at_hour, dosage, med.formattedTime),
                 timestamp = System.currentTimeMillis()
             )
             localRepo.logEvent(log)
@@ -942,8 +947,8 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
     fun acknowledgeMedicine(medicine: MedicineSchedule) {
         viewModelScope.launch {
             deviceRepo.markMedicineTaken(medicine.deviceId.ifBlank { userPrefs.targetDeviceId.value }, medicine.id)
-            audioManager.speakAloud("شكراً لك، تم تسجيل أخذ دواء ${medicine.name}")
-            deviceRepo.notifyCompletion(medicine.deviceId, "تناول دواء ${medicine.name}")
+            audioManager.speakAloud(str(R.string.thanks_medicine_taken, medicine.name))
+            deviceRepo.notifyCompletion(medicine.deviceId, str(R.string.took_medicine, medicine.name))
         }
     }
 
@@ -971,7 +976,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
         if (device.ownerUserId != myUid) {
             _uiState.value = _uiState.value.copy(
                 showAddMemberDialog = false,
-                infoMessage = "الراعي الأساسي فقط يستطيع تعديل فريق الرعاية"
+                infoMessage = str(R.string.owner_only_team)
             )
             return
         }
@@ -980,7 +985,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
         if (memberUid == null) {
             _uiState.value = _uiState.value.copy(
                 showAddMemberDialog = false,
-                infoMessage = "اطلب من ${email.trim()} الاقتران أولاً باستخدام الرمز الظاهر على هاتف الطفل أو المريض، ثم حدّد دوره هنا"
+                infoMessage = str(R.string.member_must_pair_first, email.trim())
             )
             return
         }
@@ -999,7 +1004,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             val res = deviceRepo.saveTeamMember(devId, member)
             _uiState.value = _uiState.value.copy(
                 showAddMemberDialog = false,
-                infoMessage = if (res.isSuccess) "تم حفظ دور ${member.email}" else "تعذر حفظ العضو: ${res.exceptionOrNull()?.localizedMessage}"
+                infoMessage = if (res.isSuccess) str(R.string.member_role_saved, member.email) else str(R.string.member_save_failed, res.exceptionOrNull()?.localizedMessage.orEmpty())
             )
         }
     }
@@ -1021,7 +1026,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.value = _uiState.value.copy(isVoiceCommandActive = newState)
         if (newState) {
             speechHelper?.startListening()
-            audioManager.speakAloud("الأوامر الصوتية مفعّلة")
+            audioManager.speakAloud(str(R.string.voice_commands_on))
         } else {
             speechHelper?.stopListening()
         }
@@ -1049,14 +1054,14 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
         val loud = list.firstOrNull { it.isOnline && it.currentDb > it.soundThresholdDb && !it.isQuietHour(hour) }
         val crying = list.firstOrNull { it.isOnline && it.isCrying && !it.isQuietHour(hour) }
         val alertText = when {
-            fall != null -> "تنبيه عاجل: رصد سقوط مفاجئ في (${fall.effectiveDisplayName})!"
-            sos != null -> "نداء عاجل من (${sos.effectiveDisplayName})!"
-            missed != null -> "تنبيه دواء: ${missed.missedMedicineAlert}"
-            outside != null -> "تنبيه: (${outside.effectiveDisplayName}) خارج المنطقة الآمنة"
-            offline != null -> "انقطع الاتصال بجهاز (${offline.effectiveDisplayName}) منذ أكثر من دقيقتين"
-            lowBattery != null -> "بطارية جهاز (${lowBattery.effectiveDisplayName}) منخفضة: ${lowBattery.batteryLevel}%"
-            crying != null -> "👶 رُصد بكاء لدى (${crying.effectiveDisplayName})"
-            loud != null -> "تنبيه: صوت بكاء أو ضوضاء مرتفعة (${loud.currentDb} dB) في (${loud.effectiveDisplayName})!"
+            fall != null -> str(R.string.banner_fall, fall.effectiveDisplayName)
+            sos != null -> str(R.string.banner_sos, sos.effectiveDisplayName)
+            missed != null -> str(R.string.banner_missed, missed.missedMedicineAlert.orEmpty())
+            outside != null -> str(R.string.banner_outside, outside.effectiveDisplayName)
+            offline != null -> str(R.string.banner_offline, offline.effectiveDisplayName)
+            lowBattery != null -> str(R.string.banner_low_battery, lowBattery.effectiveDisplayName, lowBattery.batteryLevel)
+            crying != null -> str(R.string.banner_crying, crying.effectiveDisplayName)
+            loud != null -> str(R.string.banner_loud, loud.currentDb, loud.effectiveDisplayName)
             else -> null
         }
         _uiState.value = _uiState.value.copy(monitoredDevices = list, activeAlertText = alertText)
@@ -1128,7 +1133,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
             val res = com.example.ai.DailySummaryGenerator.generate(dev, _uiState.value.logs, _uiState.value.medicines)
             _uiState.value = _uiState.value.copy(
                 isSummaryLoading = false,
-                dailySummary = res.getOrElse { it.localizedMessage ?: "تعذر إنشاء الملخص" }
+                dailySummary = res.getOrElse { it.localizedMessage ?: str(R.string.summary_failed) }
             )
         }
     }
@@ -1146,7 +1151,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 com.example.report.CareReportPdf.share(context, file)
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(infoMessage = "تعذر إنشاء التقرير: ${e.localizedMessage}")
+                _uiState.value = _uiState.value.copy(infoMessage = str(R.string.report_failed, e.localizedMessage.orEmpty()))
             }
         }
     }
@@ -1160,8 +1165,8 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 mapOf("snapshotRequestAt" to System.currentTimeMillis(), "snapshotRequestedBy" to _uiState.value.session.email)
             )
             _uiState.value = _uiState.value.copy(
-                infoMessage = if (res.isSuccess) "أُرسل الطلب. ستظهر الصورة هنا بعد موافقة الشخص على الهاتف الآخر."
-                else "لا تملك صلاحية طلب صورة لهذا الجهاز"
+                infoMessage = if (res.isSuccess) str(R.string.snapshot_requested)
+                else str(R.string.no_snapshot_permission)
             )
         }
     }
@@ -1177,7 +1182,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 val b64 = com.example.camera.SnapshotCapturer.captureBase64Jpeg(getApplication(), owner)
                 deviceRepo.uploadSnapshot(devId, b64)
             } catch (e: Exception) {
-                _uiState.value = _uiState.value.copy(targetErrorMessage = "تعذر التقاط الصورة: ${e.localizedMessage}")
+                _uiState.value = _uiState.value.copy(targetErrorMessage = str(R.string.photo_failed, e.localizedMessage.orEmpty()))
             } finally {
                 _uiState.value = _uiState.value.copy(isCapturingSnapshot = false)
             }
@@ -1201,13 +1206,13 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
     fun pairTargetDevice(code: String, nickname: String) {
         val cleanCode = NumberUtils.normalizeDigits(code)
         if (cleanCode.length != 6) {
-            _uiState.value = _uiState.value.copy(pairingErrorMessage = "يجب أن يتكون الرمز من 6 أرقام")
+            _uiState.value = _uiState.value.copy(pairingErrorMessage = str(R.string.code_must_be_6))
             return
         }
 
         val currentUserId = _uiState.value.session.userId
         if (currentUserId.isBlank()) {
-            _uiState.value = _uiState.value.copy(pairingErrorMessage = "يرجى تسجيل الدخول أولاً لإتمام الاقتران السحابي")
+            _uiState.value = _uiState.value.copy(pairingErrorMessage = str(R.string.sign_in_to_pair))
             return
         }
 
@@ -1220,13 +1225,13 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.value = _uiState.value.copy(
                     isPairingLoading = false,
                     showPairDialog = false,
-                    infoMessage = "تم إرسال طلب الاقتران. وافق عليه من هاتف الطفل أو المريض، وسيظهر الجهاز هنا تلقائياً.",
-                    pairingSuccessMessage = "تم إرسال طلب الاقتران. وافق عليه من هاتف الطفل أو المريض، وسيظهر الجهاز هنا تلقائياً."
+                    infoMessage = str(R.string.pair_request_sent),
+                    pairingSuccessMessage = str(R.string.pair_request_sent)
                 )
             }.onFailure { err ->
                 _uiState.value = _uiState.value.copy(
                     isPairingLoading = false,
-                    pairingErrorMessage = err.localizedMessage ?: "رمز الاقتران غير صحيح. تأكد من الرمز الظاهر على هاتف الهدف."
+                    pairingErrorMessage = err.localizedMessage ?: str(R.string.pair_code_wrong)
                 )
             }
         }

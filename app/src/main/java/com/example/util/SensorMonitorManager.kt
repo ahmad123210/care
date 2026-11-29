@@ -31,7 +31,7 @@ import kotlin.math.sqrt
 
 data class TelemetryData(
     val currentDb: Int = 25,
-    val movementStatus: String = "هادئ",
+    val movementStatus: String = com.example.data.model.MovementStatus.STILL,
     val batteryPct: Int = 100,
     val isCharging: Boolean = false,
     val isFallDetected: Boolean = false,
@@ -144,10 +144,10 @@ class SensorMonitorManager(private val context: Context) : SensorEventListener {
                     fallDetectedCountdown--
                 }
                 val movementText = when {
-                    isFall -> "حركة مفاجئة"
-                    lastAccMagnitude > 14f -> "حركة نشطة"
-                    lastAccMagnitude > 10.8f -> "حركة خفيفة"
-                    else -> "هادئ"
+                    isFall -> com.example.data.model.MovementStatus.SUDDEN
+                    lastAccMagnitude > 14f -> com.example.data.model.MovementStatus.ACTIVE
+                    lastAccMagnitude > 10.8f -> com.example.data.model.MovementStatus.LIGHT
+                    else -> com.example.data.model.MovementStatus.STILL
                 }
 
                 val (lat, lng) = getLocationSafely()
