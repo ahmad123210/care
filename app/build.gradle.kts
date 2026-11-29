@@ -166,6 +166,8 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   implementation(libs.hilt.android)
   implementation(libs.androidx.health.connect)
+  implementation(libs.play.services.wearable)
+  implementation(libs.kotlinx.coroutines.play.services)
   "ksp"(libs.hilt.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
 }

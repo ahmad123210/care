@@ -992,6 +992,7 @@ class CareViewModel @Inject constructor(
             else -> null
         }
         _uiState.value = _uiState.value.copy(monitoredDevices = list, activeAlertText = alertText)
+        com.example.wear.WearBridge.publishStatus(getApplication(), list, alertText)
     }
 
     private fun startObservingMonitoredDevices(monitorId: String) {

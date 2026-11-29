@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "Care Monitor"
 
 include(":app")
+include(":wear")

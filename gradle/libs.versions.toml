@@ -45,6 +45,9 @@ mediapipeTasks = "0.10.14"
 glance = "1.1.1"
 hilt = "2.59.2"
 healthConnect = "1.1.0"
+wearCompose = "1.4.1"
+playServicesWearable = "19.0.0"
+coroutinesPlayServices = "1.10.2"
 
 
 [libraries]
@@ -110,6 +113,10 @@ glance-appwidget = { group = "androidx.glance", name = "glance-appwidget", versi
 hilt-android = { group = "com.google.dagger", name = "hilt-android", version.ref = "hilt" }
 hilt-compiler = { group = "com.google.dagger", name = "hilt-compiler", version.ref = "hilt" }
 androidx-health-connect = { group = "androidx.health.connect", name = "connect-client", version.ref = "healthConnect" }
+wear-compose-material = { group = "androidx.wear.compose", name = "compose-material", version.ref = "wearCompose" }
+wear-compose-foundation = { group = "androidx.wear.compose", name = "compose-foundation", version.ref = "wearCompose" }
+play-services-wearable = { group = "com.google.android.gms", name = "play-services-wearable", version.ref = "playServicesWearable" }
+kotlinx-coroutines-play-services = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-play-services", version.ref = "coroutinesPlayServices" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
