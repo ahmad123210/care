@@ -5,6 +5,7 @@ import android.util.Log
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 
+@dagger.hilt.android.HiltAndroidApp
 class CareApplication : Application() {
     override fun attachBaseContext(base: android.content.Context) {
         super.attachBaseContext(com.example.i18n.AppLocale.wrap(base))

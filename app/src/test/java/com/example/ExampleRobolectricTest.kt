@@ -26,7 +26,14 @@ class ExampleRobolectricTest {
   @Test
   fun `test viewModel select device and show reminder dialog`() {
     val app = ApplicationProvider.getApplicationContext<android.app.Application>()
-    val vm = com.example.ui.viewmodel.CareViewModel(app)
+    val vm = com.example.ui.viewmodel.CareViewModel(
+      app,
+      com.example.data.preferences.UserPreferencesRepository(app),
+      com.example.data.repository.AuthRepository(),
+      com.example.data.repository.DeviceRepository(),
+      com.example.data.repository.CareLocalRepository(app),
+      com.example.util.AudioMessageManager(app)
+    )
     vm.selectMonitorDevice("test_device_id")
     vm.showSendReminderDialog(true)
     assert(vm.uiState.value.showSendReminderDialog)

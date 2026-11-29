@@ -23,12 +23,15 @@ import com.example.i18n.str
  * Receives push alerts sent by the Cloud Functions in /functions (fall, SOS,
  * offline device, low battery, missed medicine, new messages).
  */
+@dagger.hilt.android.AndroidEntryPoint
 class CareMessagingService : FirebaseMessagingService() {
+
+    @javax.inject.Inject lateinit var deviceRepo: DeviceRepository
 
     override fun onNewToken(token: String) {
         val user = FirebaseAuth.getInstance().currentUser ?: return
         if (user.isAnonymous) return
-        CoroutineScope(Dispatchers.IO).launch { DeviceRepository().saveMessagingToken(user.uid, token) }
+        CoroutineScope(Dispatchers.IO).launch { deviceRepo.saveMessagingToken(user.uid, token) }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {

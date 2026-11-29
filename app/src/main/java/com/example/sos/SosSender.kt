@@ -1,5 +1,7 @@
 package com.example.sos
 
+import com.example.di.appGraph
+
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -8,8 +10,6 @@ import com.example.data.model.AppRole
 import com.example.data.model.CareActiveRequest
 import com.example.data.model.CareMessage
 import com.example.data.model.QuickRequestType
-import com.example.data.preferences.UserPreferencesRepository
-import com.example.data.repository.DeviceRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -20,11 +20,11 @@ import com.example.R
 /** Sends an SOS from the home-screen widget or the Quick Settings tile, without opening the app. */
 object SosSender {
     suspend fun send(context: Context): Boolean {
-        val prefs = UserPreferencesRepository(context.applicationContext)
+        val prefs = context.appGraph().userPreferences()
         if (prefs.getStoredRole() != AppRole.TARGET) return false
         val deviceId = prefs.targetDeviceId.value
         if (deviceId.isBlank()) return false
-        val repo = DeviceRepository()
+        val repo = context.appGraph().deviceRepository()
         val sos = QuickRequestType.SOS
         val req = CareActiveRequest(
             type = sos.name, title = sos.title, emoji = sos.iconEmoji,

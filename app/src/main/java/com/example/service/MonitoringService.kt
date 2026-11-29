@@ -39,11 +39,13 @@ import com.example.i18n.str
  * screen is off or the app is in the background. It always shows an ongoing
  * notification so the person using the phone knows monitoring is active.
  */
+@dagger.hilt.android.AndroidEntryPoint
 class MonitoringService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var sensors: SensorMonitorManager
-    private val deviceRepo = DeviceRepository()
+    @javax.inject.Inject lateinit var deviceRepo: DeviceRepository
+    @javax.inject.Inject lateinit var prefs: UserPreferencesRepository
     private val policy = TelemetryUploadPolicy()
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -64,7 +66,7 @@ class MonitoringService : Service() {
             return START_NOT_STICKY
         }
 
-        val deviceId = UserPreferencesRepository(applicationContext).targetDeviceId.value
+        val deviceId = prefs.targetDeviceId.value
         if (deviceId.isBlank()) {
             stopSelf()
             return START_NOT_STICKY
@@ -88,12 +90,12 @@ class MonitoringService : Service() {
     }
 
     private fun startPipelines(deviceId: String) {
-        sensors.shareLocation = UserPreferencesRepository(applicationContext).isLocationSharingEnabled()
+        sensors.shareLocation = prefs.isLocationSharingEnabled()
         sensors.startMonitoring()
 
         // Child mode: on-device cry detection (the model is downloaded once).
         scope.launch(Dispatchers.IO) {
-            val mode = UserPreferencesRepository(applicationContext).currentMode.value
+            val mode = prefs.currentMode.value
             if (mode == com.example.data.model.CareMode.CHILD) {
                 val detector = com.example.detection.CryDetector(applicationContext)
                 if (detector.prepare()) {
@@ -331,7 +333,7 @@ class MonitoringService : Service() {
     }
 
     private fun stopMonitoring(userRequested: Boolean) {
-        val deviceId = UserPreferencesRepository(applicationContext).targetDeviceId.value
+        val deviceId = prefs.targetDeviceId.value
         if (userRequested && deviceId.isNotBlank()) {
             scope.launch {
                 deviceRepo.publishLogEntry(

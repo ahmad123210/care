@@ -1,5 +1,7 @@
 package com.example.reminders
 
+import com.example.di.appGraph
+
 import android.Manifest
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -11,7 +13,6 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
-import com.example.data.repository.DeviceRepository
 import com.example.notifications.NotificationChannels
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,7 +26,7 @@ class MedicineAlarmReceiver : BroadcastReceiver() {
         val med = MedicineAlarmScheduler.medicineFrom(intent)
         if (med.id.isBlank() || med.deviceId.isBlank()) return
         val pending = goAsync()
-        val repo = DeviceRepository()
+        val repo = context.appGraph().deviceRepository()
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
