@@ -134,6 +134,30 @@ class MonitoringService : Service() {
             }
         }
 
+        // Live audio: ring (or auto-answer in child mode, if allowed) and lend the microphone to the call.
+        scope.launch {
+            com.example.call.CallSignaling().observeRinging(deviceId).collect { call ->
+                if (call != null && !com.example.call.LiveCallManager.isBusy) {
+                    com.example.call.LiveCallManager.onIncoming(deviceId, call)
+                    val child = (latestDevice?.mode ?: prefs.currentMode.value) == com.example.data.model.CareMode.CHILD
+                    if (child && prefs.isLiveAutoAnswerEnabled()) {
+                        com.example.call.LiveCallManager.answer(applicationContext)
+                    } else {
+                        showIncomingCall(call.callerName)
+                    }
+                }
+            }
+        }
+        scope.launch {
+            com.example.call.LiveCallManager.state.collect { st ->
+                val inCall = st is com.example.call.LiveCallManager.State.Connecting ||
+                    st is com.example.call.LiveCallManager.State.Connected
+                sensors.micPaused = inCall
+                if (st !is com.example.call.LiveCallManager.State.Incoming) cancelNotification(INCOMING_CALL_ID)
+                if (st is com.example.call.LiveCallManager.State.Connected) showLiveCallActive() else cancelNotification(LIVE_CALL_ID)
+            }
+        }
+
         // Medicine alarms follow the schedule the caregivers manage.
         scope.launch {
             deviceRepo.observeMedicines(deviceId).collectLatest { meds ->
@@ -261,6 +285,54 @@ class MonitoringService : Service() {
         } catch (_: SecurityException) {}
     }
 
+    private fun showIncomingCall(callerName: String) {
+        val openPi = PendingIntent.getActivity(
+            this, 21, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = NotificationCompat.Builder(this, NotificationChannels.ALERTS)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(str(R.string.call_incoming_title))
+            .setContentText(str(R.string.call_incoming_body, callerName.ifBlank { str(R.string.a_caregiver) }))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setFullScreenIntent(openPi, true)
+            .setContentIntent(openPi)
+            .setTimeoutAfter(com.example.call.CallSignaling.RING_TIMEOUT_MS)
+            .build()
+        try {
+            androidx.core.app.NotificationManagerCompat.from(this).notify(INCOMING_CALL_ID, n)
+        } catch (_: SecurityException) {}
+    }
+
+    /** Stays while live audio runs, so the person always knows and can hang up. */
+    private fun showLiveCallActive() {
+        val hangUpPi = PendingIntent.getBroadcast(
+            this, 22, Intent(this, com.example.call.CallActionReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val openPi = PendingIntent.getActivity(
+            this, 23, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = NotificationCompat.Builder(this, NotificationChannels.MONITORING)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(str(R.string.call_live_title))
+            .setContentText(str(R.string.call_live_body))
+            .setOngoing(true)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setContentIntent(openPi)
+            .addAction(0, str(R.string.call_hang_up), hangUpPi)
+            .build()
+        try {
+            androidx.core.app.NotificationManagerCompat.from(this).notify(LIVE_CALL_ID, n)
+        } catch (_: SecurityException) {}
+    }
+
+    private fun cancelNotification(id: Int) {
+        androidx.core.app.NotificationManagerCompat.from(this).cancel(id)
+    }
+
     private fun cancelFallCheck() {
         androidx.core.app.NotificationManagerCompat.from(this).cancel(FALL_CHECK_ID)
     }
@@ -371,6 +443,10 @@ class MonitoringService : Service() {
     }
 
     override fun onDestroy() {
+        // Monitoring stopped: never leave a live call running without it.
+        com.example.call.LiveCallManager.hangUp()
+        cancelNotification(INCOMING_CALL_ID)
+        cancelNotification(LIVE_CALL_ID)
         sensors.stopMonitoring()
         cryDetector?.close()
         try { wakeLock?.takeIf { it.isHeld }?.release() } catch (_: Exception) {}
@@ -381,6 +457,8 @@ class MonitoringService : Service() {
 
     companion object {
         private const val HEALTH_SYNC_MS = 15 * 60 * 1000L
+        private const val INCOMING_CALL_ID = 4110
+        private const val LIVE_CALL_ID = 4111
         private const val TAG = "MonitoringService"
         const val NOTIFICATION_ID = 4101
         const val FALL_CHECK_ID = 4103

@@ -161,6 +161,7 @@ fun MonitorDashboardScreen(
     onDismissEditNameDialog: () -> Unit = {},
     showSendReminderDialog: Boolean = false,
     onOpenSendReminderDialog: () -> Unit = {},
+    onStartLiveCall: (deviceId: String) -> Unit = {},
     onSendReminderCard: (title: String, message: String, emoji: String) -> Unit = { _, _, _ -> },
     onDismissSendReminderDialog: () -> Unit = {},
     onResolveActiveRequest: (deviceId: String) -> Unit,
@@ -462,7 +463,8 @@ fun MonitorDashboardScreen(
                     onUnlink = onUnlinkDevice,
                     onOpenPairDialog = onOpenPairDialog,
                     onOpenEditName = onOpenEditNameDialog,
-                    onOpenSendReminder = onOpenSendReminderDialog
+                    onOpenSendReminder = onOpenSendReminderDialog,
+                    onStartLiveCall = onStartLiveCall
                 )
                 1 -> WhatsAppChatView(
                     targetName = selectedDevice?.effectiveDisplayName ?: stringResource(R.string.patient_device),
@@ -548,7 +550,8 @@ private fun LiveDevicesTabContent(
     onUnlink: (String) -> Unit,
     onOpenPairDialog: () -> Unit,
     onOpenEditName: () -> Unit,
-    onOpenSendReminder: () -> Unit
+    onOpenSendReminder: () -> Unit,
+    onStartLiveCall: (String) -> Unit = {}
 ) {
     if (devices.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -608,7 +611,8 @@ private fun LiveDevicesTabContent(
                         onOpenSendReminder = {
                             onSelectDevice(device.deviceId)
                             onOpenSendReminder()
-                        }
+                        },
+                        onStartLiveCall = { onStartLiveCall(device.deviceId) }
                     )
                 }
             }
@@ -622,7 +626,8 @@ private fun CareDeviceLiveCard(
     onSwitchMode: (CareMode) -> Unit,
     onUnlink: () -> Unit,
     onOpenEditName: () -> Unit,
-    onOpenSendReminder: () -> Unit
+    onOpenSendReminder: () -> Unit,
+    onStartLiveCall: () -> Unit = {}
 ) {
     val isChild = device.mode == CareMode.CHILD
     val isLoudNoise = device.currentDb > device.soundThresholdDb
@@ -735,6 +740,18 @@ private fun CareDeviceLiveCard(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
+
+            // Live audio (two-way, the target phone shows a notification while it runs).
+            OutlinedButton(
+                onClick = onStartLiveCall,
+                enabled = device.isOnline,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("start_live_call_button")
+            ) {
+                Text(stringResource(R.string.call_start), fontWeight = FontWeight.Bold)
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             // Action Buttons: Send Reminder Card + Mode Switching
             Row(

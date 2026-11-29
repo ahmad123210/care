@@ -360,6 +360,10 @@ class CareViewModel @Inject constructor(
 
     fun isHealthSharingEnabled(): Boolean = userPrefs.isHealthSharingEnabled()
 
+    fun isLiveAutoAnswerEnabled(): Boolean = userPrefs.isLiveAutoAnswerEnabled()
+
+    fun setLiveAutoAnswer(enabled: Boolean) = userPrefs.setLiveAutoAnswerEnabled(enabled)
+
     /** The service reads Health Connect every 15 minutes while this is on. */
     fun setHealthSharing(enabled: Boolean) {
         userPrefs.setHealthSharingEnabled(enabled)

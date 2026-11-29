@@ -110,6 +110,7 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+      androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
@@ -194,6 +195,8 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                             isLocationSharingEnabled = careViewModel.isLocationSharingEnabled(),
                             isHealthSharingEnabled = careViewModel.isHealthSharingEnabled(),
                             onToggleHealthSharing = careViewModel::setHealthSharing,
+                            isLiveAutoAnswerEnabled = careViewModel.isLiveAutoAnswerEnabled(),
+                            onToggleLiveAutoAnswer = careViewModel::setLiveAutoAnswer,
                             errorMessage = uiState.targetErrorMessage,
                             onToggleLocationSharing = careViewModel::setLocationSharing,
                             onSetSoundThreshold = careViewModel::setSoundThreshold,
@@ -313,6 +316,16 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                         )
                     } else {
                         val context = androidx.compose.ui.platform.LocalContext.current
+                        var pendingCallDevice by remember { mutableStateOf("") }
+                        val callMicLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                            if (granted) {
+                                com.example.call.LiveCallManager.startCall(
+                                    context, pendingCallDevice, uiState.session.userId, uiState.session.email
+                                )
+                            } else {
+                                android.widget.Toast.makeText(context, R.string.call_no_permission, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
                         MonitorDashboardScreen(
                             currentLanguage = uiState.language,
                             devices = uiState.monitoredDevices,
@@ -359,6 +372,10 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                             onDismissEditNameDialog = { careViewModel.showEditNameDialog(false) },
                             showSendReminderDialog = uiState.showSendReminderDialog,
                             onOpenSendReminderDialog = { careViewModel.showSendReminderDialog(true) },
+                            onStartLiveCall = { deviceId ->
+                                pendingCallDevice = deviceId
+                                callMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
                             onSendReminderCard = careViewModel::sendReminderCard,
                             onDismissSendReminderDialog = { careViewModel.showSendReminderDialog(false) },
                             onResolveActiveRequest = careViewModel::resolveActiveRequest,
@@ -387,5 +404,8 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                 }
             }
         }
+        // Live audio: incoming call on the target phone, call bar on both.
+        com.example.call.LiveCallOverlay()
+      }
     }
 }

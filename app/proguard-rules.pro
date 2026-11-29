@@ -32,3 +32,7 @@
 -dontwarn javax.annotation.processing.**
 -dontwarn autovalue.shaded.**
 -dontwarn com.google.auto.value.**
+
+# WebRTC calls Java classes from native code.
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**

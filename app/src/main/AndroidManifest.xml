@@ -134,6 +134,10 @@
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="care_alerts" />
 
+        <receiver
+            android:name=".call.CallActionReceiver"
+            android:exported="false" />
+
         <!-- SOS from the Wear OS companion app -->
         <service
             android:name=".wear.WearSosListenerService"
