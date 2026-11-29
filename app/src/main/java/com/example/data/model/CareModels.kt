@@ -206,7 +206,9 @@ data class CareDevice(
     val memberExpiry: Map<String, Long> = emptyMap(),
     /** Latest missed-dose alert written by the target's medicine alarm. */
     val missedMedicineAlert: String? = null,
-    val missedMedicineAt: Long = 0L
+    val missedMedicineAt: Long = 0L,
+    /** Latest readings from Health Connect (elder mode, only if the person allowed it). */
+    val health: HealthSnapshot? = null
 ) {
     /** A device that has not sent a heartbeat for 2 minutes is treated as offline. */
     fun isStale(now: Long = System.currentTimeMillis()): Boolean = now - lastHeartbeat > OFFLINE_AFTER_MS
@@ -251,7 +253,8 @@ data class CareDevice(
         "memberEmails" to memberEmails,
         "memberExpiry" to memberExpiry,
         "missedMedicineAlert" to missedMedicineAlert,
-        "missedMedicineAt" to missedMedicineAt
+        "missedMedicineAt" to missedMedicineAt,
+        "health" to health?.toMap()
     )
 
     companion object {
@@ -297,6 +300,7 @@ data class CareDevice(
                 liveIntercomUrl = map["liveIntercomUrl"] as? String,
                 snapshotRequestAt = (map["snapshotRequestAt"] as? Number)?.toLong() ?: 0L,
                 snapshotRequestedBy = map["snapshotRequestedBy"] as? String ?: "",
+                health = HealthSnapshot.fromMap(map["health"] as? Map<String, Any?>),
                 geofenceLat = (map["geofenceLat"] as? Number)?.toDouble() ?: 0.0,
                 geofenceLng = (map["geofenceLng"] as? Number)?.toDouble() ?: 0.0,
                 geofenceRadiusM = (map["geofenceRadiusM"] as? Number)?.toInt() ?: 0,
@@ -557,3 +561,65 @@ data class UserSession(
     val isAuthenticated: Boolean = false,
     val isDemoMode: Boolean = false
 )
+
+/**
+ * Vital signs read from Health Connect on the target phone. A value of 0 means
+ * "no reading"; each reading keeps the time it was measured.
+ */
+data class HealthSnapshot(
+    val heartRateBpm: Int = 0,
+    val heartRateAt: Long = 0L,
+    val stepsToday: Long = 0L,
+    val spo2Pct: Double = 0.0,
+    val spo2At: Long = 0L,
+    val systolic: Int = 0,
+    val diastolic: Int = 0,
+    val bloodPressureAt: Long = 0L,
+    val updatedAt: Long = 0L
+) {
+    val hasAnyReading: Boolean
+        get() = heartRateBpm > 0 || stepsToday > 0 || spo2Pct > 0 || systolic > 0
+
+    /** Readings outside common safe ranges. Not a diagnosis; it only prompts a check-in. */
+    val isHeartRateAbnormal: Boolean get() = heartRateBpm > 0 && (heartRateBpm < LOW_HR || heartRateBpm > HIGH_HR)
+    val isSpo2Low: Boolean get() = spo2Pct > 0 && spo2Pct < LOW_SPO2
+    val isBloodPressureHigh: Boolean get() = systolic >= HIGH_SYSTOLIC || diastolic >= HIGH_DIASTOLIC
+    val needsAttention: Boolean get() = isHeartRateAbnormal || isSpo2Low || isBloodPressureHigh
+
+    fun toMap(): Map<String, Any> = mapOf(
+        "heartRateBpm" to heartRateBpm,
+        "heartRateAt" to heartRateAt,
+        "stepsToday" to stepsToday,
+        "spo2Pct" to spo2Pct,
+        "spo2At" to spo2At,
+        "systolic" to systolic,
+        "diastolic" to diastolic,
+        "bloodPressureAt" to bloodPressureAt,
+        "updatedAt" to updatedAt
+    )
+
+    companion object {
+        const val LOW_HR = 45
+        const val HIGH_HR = 120
+        const val LOW_SPO2 = 92.0
+        const val HIGH_SYSTOLIC = 160
+        const val HIGH_DIASTOLIC = 100
+
+        fun fromMap(map: Map<String, Any?>?): HealthSnapshot? {
+            if (map == null) return null
+            fun long(k: String) = (map[k] as? Number)?.toLong() ?: 0L
+            fun int(k: String) = (map[k] as? Number)?.toInt() ?: 0
+            return HealthSnapshot(
+                heartRateBpm = int("heartRateBpm"),
+                heartRateAt = long("heartRateAt"),
+                stepsToday = long("stepsToday"),
+                spo2Pct = (map["spo2Pct"] as? Number)?.toDouble() ?: 0.0,
+                spo2At = long("spo2At"),
+                systolic = int("systolic"),
+                diastolic = int("diastolic"),
+                bloodPressureAt = long("bloodPressureAt"),
+                updatedAt = long("updatedAt")
+            )
+        }
+    }
+}

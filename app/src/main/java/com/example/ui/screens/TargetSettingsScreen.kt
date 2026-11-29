@@ -73,8 +73,10 @@ import com.example.R
 fun TargetSettingsScreen(
     device: CareDevice?,
     isLocationSharingEnabled: Boolean,
+    isHealthSharingEnabled: Boolean = false,
     errorMessage: String?,
     onToggleLocationSharing: (Boolean) -> Unit,
+    onToggleHealthSharing: (Boolean) -> Unit = {},
     onSetSoundThreshold: (Int) -> Unit,
     onSetQuietHours: (Int, Int) -> Unit,
     onSetHomeHere: (Int) -> Unit,
@@ -122,6 +124,15 @@ fun TargetSettingsScreen(
                 val paused = device?.isMonitoringActive == false
                 OutlinedButton(onClick = { onPauseMonitoring(!paused) }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (paused) stringResource(R.string.resume_monitoring) else stringResource(R.string.pause_monitoring))
+                }
+            }
+
+            if (device?.mode == CareMode.ELDER) {
+                SettingsCard(stringResource(R.string.health_title)) {
+                    com.example.health.HealthConnectSettings(
+                        enabled = isHealthSharingEnabled,
+                        onEnabledChange = onToggleHealthSharing
+                    )
                 }
             }
 

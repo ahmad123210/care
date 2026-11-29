@@ -165,6 +165,7 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   implementation(libs.hilt.android)
+  implementation(libs.androidx.health.connect)
   "ksp"(libs.hilt.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
 }

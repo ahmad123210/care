@@ -464,4 +464,20 @@
     <string name="confirm_pair">ربط الجهاز</string>
     <string name="pair_new_device">اقتران جهاز جديد</string>
     <string name="paired_devices_count">%1$d أجهزة مقترنة</string>
+    <string name="health_title">البيانات الصحية (Health Connect)</string>
+    <string name="health_desc">مشاركة نبض القلب ونسبة الأكسجين وضغط الدم وعدد الخطوات من Health Connect مع الرعاة الموافَق عليهم. تُقرأ البيانات فقط ولا تُعدَّل.</string>
+    <string name="health_share">مشاركة البيانات الصحية</string>
+    <string name="health_partial">تُشارك فقط القراءات التي سمحت بها</string>
+    <string name="health_not_supported">Health Connect غير متوفر على هذا الهاتف.</string>
+    <string name="health_install">تثبيت أو تحديث Health Connect</string>
+    <string name="health_hr">❤️ %1$d نبضة/دقيقة</string>
+    <string name="health_spo2">🫁 الأكسجين %1$s%%</string>
+    <string name="health_bp">🩺 %1$d/%2$d ملم زئبق</string>
+    <string name="health_steps">👣 %1$d خطوة اليوم</string>
+    <string name="health_updated">آخر تحديث %1$s</string>
+    <string name="health_disclaimer">للاطمئنان فقط، وليست تشخيصاً طبياً.</string>
+    <string name="banner_vitals">تنبيه صحي: اطمئن على (%1$s)، إحدى القراءات خارج النطاق المعتاد</string>
+    <string name="health_rationale_title">لماذا يقرأ التطبيق البيانات الصحية</string>
+    <string name="health_rationale_body">عند تفعيل مشاركة البيانات الصحية في إعدادات هذا الهاتف، يقرأ التطبيق كل 15 دقيقة آخر قراءة لنبض القلب ونسبة الأكسجين وضغط الدم وعدد خطوات اليوم من Health Connect. تُرسل هذه القراءات فقط إلى الرعاة الذين وافقت عليهم، ليطمئنوا عليك إذا كانت إحدى القراءات خارج النطاق المعتاد. لا يكتب التطبيق أي بيانات صحية ولا يعدّلها. يمكنك إيقاف المشاركة في أي وقت من التطبيق أو إلغاء الإذن من Health Connect.</string>
+    <string name="consent_item_health">❤️ القراءات الصحية من Health Connect، فقط إذا فعّلتها لاحقاً من الإعدادات</string>
 </resources>

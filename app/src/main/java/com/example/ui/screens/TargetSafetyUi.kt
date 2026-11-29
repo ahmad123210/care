@@ -76,7 +76,8 @@ fun MonitoringConsentScreen(
             stringResource(R.string.consent_item_motion),
             stringResource(R.string.consent_item_battery),
             stringResource(R.string.consent_item_location),
-            stringResource(R.string.consent_item_messages)
+            stringResource(R.string.consent_item_messages),
+            stringResource(R.string.consent_item_health)
         )
         items.forEach {
             Text(

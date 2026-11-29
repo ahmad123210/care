@@ -46,7 +46,29 @@ type Device = {
   lastCryNotifiedAt?: number;
   quietHoursStart?: number;
   quietHoursEnd?: number;
+  mode?: string;
+  health?: {
+    heartRateBpm?: number;
+    spo2Pct?: number;
+    systolic?: number;
+    diastolic?: number;
+    updatedAt?: number;
+  } | null;
+  lastHealthNotifiedAt?: number;
 };
+
+/** Same ranges as HealthSnapshot in the app. Only prompts a check-in, never a diagnosis. */
+function vitalsNeedAttention(h: Device["health"]): boolean {
+  if (!h) return false;
+  const hr = h.heartRateBpm ?? 0;
+  const spo2 = h.spo2Pct ?? 0;
+  return (
+    (hr > 0 && (hr < 45 || hr > 120)) ||
+    (spo2 > 0 && spo2 < 92) ||
+    (h.systolic ?? 0) >= 160 ||
+    (h.diastolic ?? 0) >= 100
+  );
+}
 
 function inQuietHours(d: Device, hour: number): boolean {
   const s = d.quietHoursStart ?? -1;
@@ -160,6 +182,16 @@ export const onDeviceUpdated = onDocumentUpdated("devices/{deviceId}", async (ev
     if (now - (after.lastCryNotifiedAt ?? 0) > 5 * 60 * 1000 && !inQuietHours(after, new Date().getHours())) {
       await event.data?.after.ref.update({ lastCryNotifiedAt: now });
       await notify(id, after, (l) => text("crying", l, name(l)), false);
+    }
+  }
+
+  // Vital signs from Health Connect: at most one push every 30 minutes.
+  const newReading = (after.health?.updatedAt ?? 0) !== (before.health?.updatedAt ?? 0);
+  if (after.mode === "ELDER" && newReading && vitalsNeedAttention(after.health)) {
+    const now = Date.now();
+    if (now - (after.lastHealthNotifiedAt ?? 0) > 30 * 60 * 1000) {
+      await event.data?.after.ref.update({ lastHealthNotifiedAt: now });
+      await notify(id, after, (l) => text("vitals", l, name(l)), true);
     }
   }
 
