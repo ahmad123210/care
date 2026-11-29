@@ -1,0 +1,14 @@
+<resources>
+    <string name="wear_app_name">حارس الرعاية</string>
+    <string name="wear_no_data">افتح تطبيق حارس الرعاية على هاتفك لترى الحالة هنا.</string>
+    <string name="wear_online">متصل</string>
+    <string name="wear_offline">غير متصل</string>
+    <string name="wear_battery">البطارية %1$d%%</string>
+    <string name="wear_heart_rate">❤️ %1$d نبضة/دقيقة</string>
+    <string name="wear_sos">🚨 نداء عاجل</string>
+    <string name="wear_sos_confirm">اضغط مرة أخرى لإرسال النداء</string>
+    <string name="wear_sos_sending">جارٍ الإرسال…</string>
+    <string name="wear_sos_sent">تم إرسال النداء</string>
+    <string name="wear_sos_failed">تعذر الإرسال. هل الهاتف قريب ومُعدّ كهاتف الرعاية؟</string>
+    <string name="wear_no_phone">لا يوجد هاتف مقترن</string>
+</resources>
