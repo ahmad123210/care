@@ -243,6 +243,12 @@ fun PermissionsCard(onPermissionsChanged: () -> Unit) {
         add(PermissionRow(str(R.string.perm_camera), str(R.string.perm_camera_why), has(Manifest.permission.CAMERA)) {
             request(Manifest.permission.CAMERA)
         })
+        add(PermissionRow(str(R.string.perm_overlay), str(R.string.perm_overlay_why), Settings.canDrawOverlays(context)) {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        })
         val nm = context.getSystemService(android.app.NotificationManager::class.java)
         add(PermissionRow(str(R.string.perm_dnd), str(R.string.perm_dnd_why), nm?.isNotificationPolicyAccessGranted == true) {
             context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

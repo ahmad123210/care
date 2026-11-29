@@ -33,11 +33,19 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val prefs = context.appGraph().userPreferences()
+        if (prefs.getStoredRole() == AppRole.MONITOR) {
+            NotificationChannels.createAll(context)
+            CaregiverAlertService.start(context)
+            return
+        }
         if (prefs.getStoredRole() != AppRole.TARGET || !prefs.hasMonitoringConsent()) return
         val deviceId = prefs.targetDeviceId.value
         if (deviceId.isBlank()) return
 
         NotificationChannels.createAll(context)
+        // Starts without the microphone (Android does not allow it from boot), so messages,
+        // calls and caregiver tools work at once; full monitoring resumes when the app opens.
+        MonitoringService.start(context)
         showResumeNotification(context)
 
         val pending = goAsync()

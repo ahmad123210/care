@@ -69,6 +69,7 @@ fun DeviceSettingsDialog(
     var mode by remember { mutableStateOf(device.mode) }
     var monitoring by remember { mutableStateOf(device.isMonitoringActive) }
     var shareLocation by remember { mutableStateOf(device.shareLocation) }
+    var lockToApp by remember { mutableStateOf(device.lockToApp) }
     var threshold by remember { mutableFloatStateOf(device.soundThresholdDb.toFloat()) }
     var quietStart by remember { mutableIntStateOf(device.quietHoursStart) }
     var quietEnd by remember { mutableIntStateOf(device.quietHoursEnd) }
@@ -83,6 +84,7 @@ fun DeviceSettingsDialog(
         if (mode != device.mode) put("mode", mode.name)
         if (monitoring != device.isMonitoringActive) put("isMonitoringActive", monitoring)
         if (shareLocation != device.shareLocation) put("shareLocation", shareLocation)
+        if (lockToApp != device.lockToApp) put("lockToApp", lockToApp)
         if (threshold.toInt() != device.soundThresholdDb) put("soundThresholdDb", threshold.toInt())
         if (quietStart != device.quietHoursStart) put("quietHoursStart", quietStart)
         if (quietEnd != device.quietHoursEnd) put("quietHoursEnd", quietEnd)
@@ -181,6 +183,8 @@ fun DeviceSettingsDialog(
                     SwitchRow(stringResource(R.string.device_settings_monitoring), stringResource(R.string.device_settings_monitoring_desc), monitoring) { monitoring = it }
                     Spacer(Modifier.height(8.dp))
                     SwitchRow(stringResource(R.string.share_location), stringResource(R.string.device_settings_location_desc), shareLocation) { shareLocation = it }
+                    Spacer(Modifier.height(8.dp))
+                    SwitchRow(stringResource(R.string.device_settings_lock), stringResource(R.string.device_settings_lock_desc), lockToApp) { lockToApp = it }
                 }
 
                 Section(stringResource(R.string.sound_sensitivity)) {

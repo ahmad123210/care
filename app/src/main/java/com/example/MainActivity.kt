@@ -151,6 +151,25 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                     val isPaired = uiState.isTargetPaired || (uiState.targetDevice != null && uiState.targetDevice!!.pairedMonitorIds.isNotEmpty())
 
                     val backContext = androidx.compose.ui.platform.LocalContext.current
+
+                    // A paired care panel shows over the lock screen when a caregiver brings it
+                    // to the front, and can be pinned inside the app (set by the caregiver).
+                    val lockToApp = isPaired && uiState.targetDevice?.lockToApp == true
+                    LaunchedEffect(isPaired, lockToApp) {
+                        val act = backContext as? android.app.Activity ?: return@LaunchedEffect
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                            act.setShowWhenLocked(isPaired)
+                            act.setTurnScreenOn(isPaired)
+                        }
+                        val am = act.getSystemService(android.app.ActivityManager::class.java)
+                        val pinned = am?.lockTaskModeState != android.app.ActivityManager.LOCK_TASK_MODE_NONE
+                        try {
+                            if (lockToApp && !pinned) act.startLockTask()
+                            if (!lockToApp && pinned) act.stopLockTask()
+                        } catch (e: Exception) {
+                            android.util.Log.w("CareApp", "Screen pinning unavailable: ${e.message}")
+                        }
+                    }
                     BackHandler {
                         if (showPairingFromSettings) {
                             showPairingFromSettings = false
@@ -395,6 +414,8 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                             showSendReminderDialog = uiState.showSendReminderDialog,
                             onOpenSendReminderDialog = { careViewModel.showSendReminderDialog(true) },
                             onRingDevice = careViewModel::ringDevice,
+                            onListenClip = careViewModel::requestListenClip,
+                            onOpenAppOnDevice = careViewModel::requestOpenApp,
                             onRequestDeviceLocation = careViewModel::requestDeviceLocation,
                             onSaveDeviceSettings = careViewModel::saveDeviceSettings,
                             onStartLiveCall = { deviceId ->

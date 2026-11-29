@@ -32,6 +32,9 @@
     <!-- Care panel tools: "Call my caregiver", location while the screen is off,
          ringing through Do Not Disturb when a caregiver looks for the phone -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- Lets a caregiver bring the app to the front on the care panel -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
@@ -75,6 +78,12 @@
             android:name=".service.MonitoringService"
             android:exported="false"
             android:foregroundServiceType="health|microphone|location" />
+
+        <!-- Caregiver phone: alerts from the care panels without Cloud Functions -->
+        <service
+            android:name=".service.CaregiverAlertService"
+            android:exported="false"
+            android:foregroundServiceType="remoteMessaging" />
 
         <service
             android:name=".notifications.CareMessagingService"

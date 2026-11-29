@@ -46,6 +46,8 @@ import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Hearing
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Sensors
@@ -179,6 +181,8 @@ fun MonitorDashboardScreen(
     onOpenSendReminderDialog: () -> Unit = {},
     onStartLiveCall: (deviceId: String) -> Unit = {},
     onRingDevice: (deviceId: String) -> Unit = {},
+    onListenClip: (deviceId: String) -> Unit = {},
+    onOpenAppOnDevice: (deviceId: String) -> Unit = {},
     onRequestDeviceLocation: (deviceId: String) -> Unit = {},
     onSaveDeviceSettings: (deviceId: String, fields: Map<String, Any>) -> Unit = { _, _ -> },
     onSendReminderCard: (title: String, message: String, emoji: String) -> Unit = { _, _, _ -> },
@@ -506,6 +510,8 @@ fun MonitorDashboardScreen(
                     onRequestSnapshot = onRequestSnapshot,
                     onOpenChat = { onTabSelected(1) },
                     onRingDevice = onRingDevice,
+                    onListenClip = onListenClip,
+                    onOpenAppOnDevice = onOpenAppOnDevice,
                     onRequestDeviceLocation = onRequestDeviceLocation,
                     onSaveDeviceSettings = onSaveDeviceSettings
                 )
@@ -633,6 +639,8 @@ private fun LiveDevicesTabContent(
     onRequestSnapshot: () -> Unit = {},
     onOpenChat: () -> Unit = {},
     onRingDevice: (String) -> Unit = {},
+    onListenClip: (String) -> Unit = {},
+    onOpenAppOnDevice: (String) -> Unit = {},
     onRequestDeviceLocation: (String) -> Unit = {},
     onSaveDeviceSettings: (String, Map<String, Any>) -> Unit = { _, _ -> }
 ) {
@@ -735,6 +743,8 @@ private fun LiveDevicesTabContent(
                             onOpenChat()
                         },
                         onRing = { onRingDevice(device.deviceId) },
+                        onListenClip = { onListenClip(device.deviceId) },
+                        onOpenApp = { onOpenAppOnDevice(device.deviceId) },
                         onLocate = { onRequestDeviceLocation(device.deviceId) },
                         onSaveSettings = { fields -> onSaveDeviceSettings(device.deviceId, fields) }
                     )
@@ -787,6 +797,8 @@ private fun CareDeviceLiveCard(
     onRequestSnapshot: () -> Unit = {},
     onOpenChat: () -> Unit = {},
     onRing: () -> Unit = {},
+    onListenClip: () -> Unit = {},
+    onOpenApp: () -> Unit = {},
     onLocate: () -> Unit = {},
     onSaveSettings: (Map<String, Any>) -> Unit = {}
 ) {
@@ -968,7 +980,7 @@ private fun CareDeviceLiveCard(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 QuickActionTile(
                     icon = Icons.Default.Headphones,
-                    label = stringResource(R.string.action_listen),
+                    label = stringResource(R.string.action_live_call),
                     onClick = onStartLiveCall,
                     enabled = online,
                     modifier = Modifier.weight(1f).testTag("start_live_call_button")
@@ -1028,6 +1040,25 @@ private fun CareDeviceLiveCard(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     container = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.weight(1f).testTag("device_settings_${device.deviceId}")
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                QuickActionTile(
+                    icon = Icons.Default.Hearing,
+                    label = stringResource(R.string.tool_listen_clip),
+                    onClick = onListenClip,
+                    enabled = online,
+                    modifier = Modifier.weight(1f).testTag("listen_clip_${device.deviceId}")
+                )
+                QuickActionTile(
+                    icon = Icons.Default.OpenInNew,
+                    label = stringResource(R.string.tool_open_app),
+                    onClick = onOpenApp,
+                    enabled = online,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    container = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    modifier = Modifier.weight(1f).testTag("open_app_${device.deviceId}")
                 )
             }
         }

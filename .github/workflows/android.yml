@@ -58,6 +58,10 @@ jobs:
           FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
           FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          # Optional TURN relay for "Live call" between phones on mobile data.
+          WEBRTC_TURN_URL: ${{ secrets.WEBRTC_TURN_URL }}
+          WEBRTC_TURN_USER: ${{ secrets.WEBRTC_TURN_USER }}
+          WEBRTC_TURN_PASSWORD: ${{ secrets.WEBRTC_TURN_PASSWORD }}
         run: ./gradlew --no-configuration-cache assembleDebug
       - name: Upload installable APK
         uses: actions/upload-artifact@v4

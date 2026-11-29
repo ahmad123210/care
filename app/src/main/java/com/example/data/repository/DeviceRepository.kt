@@ -85,6 +85,7 @@ class DeviceRepository {
         private const val MIN_CODE_LIFETIME_MS = 3 * 60 * 1000L
 
         private const val MESSAGE_LIMIT = 200L
+        private const val INLINE_IMAGE_MAX_CHARS = 400_000
         private const val LOG_LIMIT = 300L
 
         // In-memory cache for fast, reactive UI updates
@@ -403,8 +404,12 @@ class DeviceRepository {
             val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
             val ref = st.reference.child("devices/$deviceId/media/$name")
             val meta = com.google.firebase.storage.StorageMetadata.Builder().setContentType(contentType).build()
-            ref.putBytes(bytes, meta).await()
-            ref.downloadUrl.await().toString()
+            // Without a Storage bucket (it needs the Blaze plan) the upload can hang: give up
+            // after 25 seconds and keep the inline copy instead.
+            kotlinx.coroutines.withTimeoutOrNull(25_000L) {
+                ref.putBytes(bytes, meta).await()
+                ref.downloadUrl.await().toString()
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Media upload failed, keeping inline copy: ${e.message}")
             null
@@ -424,9 +429,11 @@ class DeviceRepository {
             }
         }
         msg.imageBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
-            uploadMedia(msg.deviceId, "$id.jpg", b64, "image/jpeg")?.let { url ->
-                msg = msg.copy(imageUrl = url, imageBase64 = null)
-            }
+            val url = uploadMedia(msg.deviceId, "$id.jpg", b64, "image/jpeg")
+            msg = if (url != null) msg.copy(imageUrl = url, imageBase64 = null)
+            // Inline fallback must stay under Firestore's 1 MB document limit.
+            else if (b64.length > INLINE_IMAGE_MAX_CHARS) msg.copy(imageBase64 = com.example.tools.ImageShrink.base64Jpeg(b64))
+            else msg
         }
 
         val list = sharedMessagesRegistry.value[msg.deviceId]?.toMutableList() ?: mutableListOf()
@@ -708,13 +715,13 @@ class DeviceRepository {
     }
 
     /** Target uploads an approved photo and publishes its URL. */
-    suspend fun uploadSnapshot(deviceId: String, base64Jpeg: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun uploadSnapshot(deviceId: String, base64Jpeg: String): Result<String> = withContext(Dispatchers.IO) {
         val url = uploadMedia(deviceId, "snapshot_${System.currentTimeMillis()}.jpg", base64Jpeg, "image/jpeg")
             ?: return@withContext Result.failure(Exception(str(R.string.photo_upload_failed)))
         try {
             deviceDoc(deviceId)?.update("latestSnapshotUrl", url)?.await()
             publishLogEntry(CareLogEntry(deviceId = deviceId, eventType = "SNAPSHOT", title = str(R.string.log_snapshot), details = str(R.string.log_snapshot_details)))
-            Result.success(Unit)
+            Result.success(url)
         } catch (e: Exception) {
             Result.failure(e)
         }

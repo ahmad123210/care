@@ -27,6 +27,7 @@ import com.example.data.repository.DeviceRepository
 import com.example.util.AudioMessageManager
 import com.example.util.NumberUtils
 import com.example.service.MonitoringService
+import com.example.service.CaregiverAlertService
 import com.example.util.SpeechRecognitionHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -291,6 +292,7 @@ class CareViewModel @Inject constructor(
 
     fun resetRole() {
         MonitoringService.stop(getApplication())
+        CaregiverAlertService.stop(getApplication())
         userPrefs.clearRole()
         userPrefs.setTargetPaired(false)
         _uiState.value = _uiState.value.copy(currentRole = null, isTargetPaired = false)
@@ -319,6 +321,7 @@ class CareViewModel @Inject constructor(
     // --- Caregiver session (sign-in itself lives in AuthViewModel) ---
 
     fun signOut() {
+        CaregiverAlertService.stop(getApplication())
         authRepo.signOut()
         userPrefs.clearAuthSession()
         userPrefs.clearRole()
@@ -586,6 +589,29 @@ class CareViewModel @Inject constructor(
             )
             _uiState.value = _uiState.value.copy(
                 infoMessage = if (res.isSuccess) str(R.string.ring_sent) else str(R.string.tool_failed, res.exceptionOrNull()?.localizedMessage.orEmpty())
+            )
+        }
+    }
+
+    /** Asks the care panel to record 15 seconds of sound and send it to the chat. */
+    fun requestListenClip(deviceId: String) {
+        viewModelScope.launch {
+            val res = deviceRepo.updateTargetFields(
+                deviceId,
+                mapOf("listenRequestAt" to System.currentTimeMillis(), "listenRequestedBy" to _uiState.value.session.email)
+            )
+            _uiState.value = _uiState.value.copy(
+                infoMessage = if (res.isSuccess) str(R.string.listen_sent) else str(R.string.tool_failed, res.exceptionOrNull()?.localizedMessage.orEmpty())
+            )
+        }
+    }
+
+    /** Brings the app to the front on the care panel. */
+    fun requestOpenApp(deviceId: String) {
+        viewModelScope.launch {
+            val res = deviceRepo.updateTargetFields(deviceId, mapOf("openAppRequestAt" to System.currentTimeMillis()))
+            _uiState.value = _uiState.value.copy(
+                infoMessage = if (res.isSuccess) str(R.string.open_app_sent) else str(R.string.tool_failed, res.exceptionOrNull()?.localizedMessage.orEmpty())
             )
         }
     }
@@ -1119,6 +1145,8 @@ class CareViewModel @Inject constructor(
     }
 
     private fun startObservingMonitoredDevices(monitorId: String) {
+        // Alerts in the notification shade, also with the app closed.
+        CaregiverAlertService.start(getApplication())
         registerPushToken(monitorId)
         stalenessTickerJob?.cancel()
         stalenessTickerJob = viewModelScope.launch {
@@ -1231,7 +1259,24 @@ class CareViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val b64 = com.example.camera.SnapshotCapturer.captureBase64Jpeg(getApplication(), owner)
-                deviceRepo.uploadSnapshot(devId, b64)
+                val url = deviceRepo.uploadSnapshot(devId, b64).getOrNull()
+                val uploaded = url != null
+                // The photo always reaches the caregiver's chat; without Firebase Storage it
+                // travels inline (shrunk) instead of as a link.
+                val now = System.currentTimeMillis()
+                deviceRepo.sendMessage(
+                    CareMessage(
+                        id = "snap_$now",
+                        deviceId = devId,
+                        senderId = devId,
+                        senderName = _uiState.value.targetDevice?.effectiveDisplayName ?: str(R.string.patient_device),
+                        senderRole = "PATIENT",
+                        text = str(R.string.snapshot_message),
+                        imageBase64 = if (uploaded) null else com.example.tools.ImageShrink.base64Jpeg(b64),
+                        imageUrl = url,
+                        timestamp = now
+                    )
+                )
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(targetErrorMessage = str(R.string.photo_failed, e.localizedMessage.orEmpty()))
             } finally {
