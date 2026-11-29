@@ -68,7 +68,8 @@ service cloud.firestore {
         || (activeIn(resource.data) && onlyChanges([
               'activeReminderCard', 'activeRequest', 'latestCompletionAlert',
               'liveIntercomAudio', 'liveIntercomSender', 'liveIntercomTimestamp',
-              'liveIntercomUrl']))
+              'liveIntercomUrl', 'ringRequestAt', 'ringRequestedBy', 'locationRequestAt',
+              'listenRequestAt', 'listenRequestedBy', 'openAppRequestAt']))
         // Photo requests, for members allowed to take snapshots.
         || (memberCan(deviceId, 'canTakeSnapshot', true)
             && onlyChanges(['snapshotRequestAt', 'snapshotRequestedBy']))
@@ -76,7 +77,8 @@ service cloud.firestore {
         || (memberCan(deviceId, 'canChangeSettings', false) && onlyChanges([
               'name', 'patientDisplayName', 'mode', 'soundThresholdDb',
               'quietHoursStart', 'quietHoursEnd', 'isMonitoringActive',
-              'geofenceLat', 'geofenceLng', 'geofenceRadiusM']))
+              'geofenceLat', 'geofenceLng', 'geofenceRadiusM', 'isOutsideGeofence',
+              'emergencyPhone', 'emergencyName', 'shareLocation', 'lockToApp']))
         // The owner manages access durations and can remove (never add) caregivers.
         || (isOwner(deviceId)
             && onlyChanges(['pairedMonitorIds', 'memberEmails', 'memberExpiry'])
@@ -165,7 +167,10 @@ service cloud.firestore {
     // ---------------------------------------------------------- pairing codes
     match /pairing_codes/{code} {
       // Readable only by exact id (no listing), by signed-in caregivers.
-      allow get: if signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous';
+      // The target phone may also read its own codes, to check incoming pairing requests.
+      allow get: if signedIn()
+        && (request.auth.token.firebase.sign_in_provider != 'anonymous'
+            || resource.data.deviceId == uid());
       allow list: if false;
       allow create: if signedIn()
         && request.resource.data.deviceId == uid()

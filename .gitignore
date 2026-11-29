@@ -19,3 +19,6 @@ debug.keystore
 google-services.json
 *.jks
 *.keystore
+# Shared debug key, committed on purpose so every CI build has the same SHA-1
+# (Google sign-in in Firebase is tied to it). Never use it for Play releases.
+!/debug.keystore

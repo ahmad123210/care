@@ -69,7 +69,9 @@ android {
       }
     }
     debug {
-      // Use the shared debug keystore only when it exists locally (it is not committed).
+      // Every debug build (local and CI) is signed with the committed debug.keystore, so the
+      // SHA-1 registered in Firebase for Google sign-in stays the same between builds.
+      // CI can swap in another key through the DEBUG_KEYSTORE_BASE64 secret.
       if (file("${rootDir}/debug.keystore").exists()) {
         signingConfig = signingConfigs.getByName("debugConfig")
       }

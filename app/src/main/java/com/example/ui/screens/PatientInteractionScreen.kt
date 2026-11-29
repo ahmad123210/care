@@ -110,6 +110,8 @@ fun PatientInteractionScreen(
     onDismissReminderCard: () -> Unit = {},
     onToggleVoiceCommand: () -> Unit,
     onOpenSettings: () -> Unit,
+    onCheckIn: () -> Unit = {},
+    onShareLocation: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Quick Requests & Intercom, 1: WhatsApp Chat
@@ -125,7 +127,10 @@ fun PatientInteractionScreen(
     var isLiveIntercomActive by remember { mutableStateOf(false) }
 
     val pendingMedicine = medicines.firstOrNull { !it.isTakenToday }
+    // Only a recent caregiver message is shown, and once it is opened it goes away.
+    var dismissedMsgId by remember { mutableStateOf("") }
     val latestCaregiverMsg = messages.firstOrNull { it.senderRole == "CAREGIVER" }
+        ?.takeIf { it.id != dismissedMsgId && System.currentTimeMillis() - it.timestamp < 30 * 60 * 1000L }
     val activeReminder = device?.activeReminderCard
 
     Scaffold(
@@ -191,245 +196,261 @@ fun PatientInteractionScreen(
                 )
             }
         } else {
-            // Main Interaction Screen: Requests, Intercom, Medicine
-            Column(
+            // One scrolling grid: nothing is pinned above the request buttons, so messages,
+            // reminders and the talk bar can never cover them. Emergency first, then the
+            // requests, then the tools and the talk button.
+            val requestItems = QuickRequestType.entries.filter { it != QuickRequestType.SOS }
+            val fullSpan: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> androidx.compose.foundation.lazy.grid.GridItemSpan) =
+                { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = modifier
                     .fillMaxSize()
                     .padding(paddingValues)
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("patient_requests_grid")
             ) {
-                // Incoming Reminder Card from Caregiver
-                AnimatedVisibility(visible = activeReminder != null) {
-                    activeReminder?.let { rem ->
-                        Surface(
-                            color = Color(0xFFFEF3C7),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(2.dp, Color(0xFFF59E0B)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(14.dp)
-                            ) {
-                                Text(text = rem.emoji, fontSize = 32.sp)
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.reminder_from_caregiver, rem.title),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF92400E)
-                                    )
-                                    if (rem.message.isNotBlank()) {
+                item(key = "banners", span = fullSpan) {
+                    Column {
+                        // Incoming Reminder Card from Caregiver
+                        AnimatedVisibility(visible = activeReminder != null) {
+                            activeReminder?.let { rem ->
+                                Surface(
+                                    color = Color(0xFFFEF3C7),
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(2.dp, Color(0xFFF59E0B)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(14.dp)
+                                    ) {
+                                        Text(text = rem.emoji, fontSize = 32.sp)
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = stringResource(R.string.reminder_from_caregiver, rem.title),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF92400E)
+                                            )
+                                            if (rem.message.isNotBlank()) {
+                                                Text(
+                                                    text = rem.message,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = Color(0xFF78350F)
+                                                )
+                                            }
+                                        }
+                                        Button(
+                                            onClick = onDismissReminderCard,
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(stringResource(R.string.done_check), fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // Confirmation banner when patient taps a request
+                        AnimatedVisibility(visible = lastSentRequest != null) {
+                            lastSentRequest?.let { req ->
+                                Surface(
+                                    color = Color(0xFF10B981),
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(14.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
                                         Text(
-                                            text = rem.message,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = Color(0xFF78350F)
+                                            text = stringResource(R.string.request_sent_ok, req.title),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
                                         )
                                     }
                                 }
-                                Button(
-                                    onClick = onDismissReminderCard,
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(stringResource(R.string.done_check), fontWeight = FontWeight.Bold)
-                                }
                             }
                         }
-                    }
-                }
-                // Confirmation banner when patient taps a request
-                AnimatedVisibility(visible = lastSentRequest != null) {
-                    lastSentRequest?.let { req ->
-                        Surface(
-                            color = Color(0xFF10B981),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(14.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = stringResource(R.string.request_sent_ok, req.title),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
-                }
 
-                // Incoming Caregiver Message Banner (clickable to open chat)
-                if (latestCaregiverMsg != null && selectedTab == 0) {
-                    Surface(
-                        color = Color(0xFFEFF6FF),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.5.dp, Color(0xFF3B82F6)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 10.dp)
-                            .clickable {
-                                if (latestCaregiverMsg.hasAudio) {
-                                    onPlayMessageAudio(latestCaregiverMsg)
-                                } else {
-                                    selectedTab = 1
-                                }
-                            }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(12.dp)
-                        ) {
+                        // Incoming Caregiver Message Banner (clickable to open chat)
+                        if (latestCaregiverMsg != null && selectedTab == 0) {
                             Surface(
-                                shape = CircleShape,
-                                color = Color(0xFF3B82F6),
-                                modifier = Modifier.size(38.dp)
+                                color = Color(0xFFEFF6FF),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.5.dp, Color(0xFF3B82F6)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp)
+                                    .clickable {
+                                        dismissedMsgId = latestCaregiverMsg.id
+                                        if (latestCaregiverMsg.hasAudio) {
+                                            onPlayMessageAudio(latestCaregiverMsg)
+                                        } else {
+                                            selectedTab = 1
+                                        }
+                                    }
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (latestCaregiverMsg.hasAudio) Icons.Default.VolumeUp else Icons.Default.Chat,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(12.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(0xFF3B82F6),
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (latestCaregiverMsg.hasAudio) Icons.Default.VolumeUp else Icons.Default.Chat,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.message_from_caregiver, latestCaregiverMsg.text),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF1E3A8A)
+                                        )
+                                        Text(
+                                            text = if (latestCaregiverMsg.hasAudio) stringResource(R.string.tap_to_listen) else stringResource(R.string.tap_to_open_chat),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF2563EB)
+                                        )
+                                    }
                                 }
                             }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.message_from_caregiver, latestCaregiverMsg.text),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF1E3A8A)
-                                )
-                                Text(
-                                    text = if (latestCaregiverMsg.hasAudio) stringResource(R.string.tap_to_listen) else stringResource(R.string.tap_to_open_chat),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF2563EB)
-                                )
+                        }
+
+                        // Medicine Notification Card if scheduled
+                        if (pendingMedicine != null) {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7)),
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(2.dp, Color(0xFFF59E0B)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(text = "💊", fontSize = 28.sp)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column {
+                                            Text(
+                                                text = stringResource(R.string.medicine_time, pendingMedicine.name),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF92400E)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.dose_and_time, pendingMedicine.dosage, pendingMedicine.formattedTime),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color(0xFFB45309)
+                                            )
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = { onAcknowledgeMedicine(pendingMedicine) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(stringResource(R.string.i_took_medicine), fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                         }
                     }
                 }
-
-                // Medicine Notification Card if scheduled
-                if (pendingMedicine != null) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7)),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(2.dp, Color(0xFFF59E0B)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(text = "💊", fontSize = 28.sp)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        text = stringResource(R.string.medicine_time, pendingMedicine.name),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF92400E)
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.dose_and_time, pendingMedicine.dosage, pendingMedicine.formattedTime),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color(0xFFB45309)
-                                    )
-                                }
-                            }
-
-                            Button(
-                                onClick = { onAcknowledgeMedicine(pendingMedicine) },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(imageVector = Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(stringResource(R.string.i_took_medicine), fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-
-                // Push-To-Talk Walkie-Talkie Direct Intercom Bar
-                PatientIntercomBar(
-                    isActive = isLiveIntercomActive,
-                    onStartIntercom = {
-                        isLiveIntercomActive = true
-                        onStartLiveIntercom()
-                    },
-                    onStopIntercom = {
-                        isLiveIntercomActive = false
-                        onStopLiveIntercom()
-                    }
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // High-Contrast Interactive Pictorial Grid for quick requests
-                Text(
-                    text = stringResource(R.string.tap_what_you_need),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(bottom = 6.dp)
-                )
 
                 // Emergency gets its own large button with a 3-second cancel window,
                 // so it is easy to find and hard to press by mistake.
-                SosCountdownButton(
-                    label = QuickRequestType.SOS.title,
-                    hint = stringResource(R.string.sos_hint),
-                    onSend = {
-                        lastSentRequest = QuickRequestType.SOS
-                        lastSentAt = System.currentTimeMillis()
-                        onSendQuickRequest(QuickRequestType.SOS)
-                    },
-                    modifier = Modifier.padding(bottom = 10.dp)
-                )
+                item(key = "sos", span = fullSpan) {
+                    SosCountdownButton(
+                        label = QuickRequestType.SOS.title,
+                        hint = stringResource(R.string.sos_hint),
+                        onSend = {
+                            lastSentRequest = QuickRequestType.SOS
+                            lastSentAt = System.currentTimeMillis()
+                            onSendQuickRequest(QuickRequestType.SOS)
+                        }
+                    )
+                }
 
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    items(QuickRequestType.entries.filter { it != QuickRequestType.SOS }) { request ->
-                        PatientRequestCard(
-                            request = request,
-                            onClick = {
-                                lastSentRequest = request
-                                lastSentAt = System.currentTimeMillis()
-                                onSendQuickRequest(request)
-                            }
-                        )
-                    }
+                item(key = "title", span = fullSpan) {
+                    Text(
+                        text = stringResource(R.string.tap_what_you_need),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+
+                items(requestItems, key = { it.name }) { request ->
+                    PatientRequestCard(
+                        request = request,
+                        onClick = {
+                            lastSentRequest = request
+                            lastSentAt = System.currentTimeMillis()
+                            onSendQuickRequest(request)
+                        }
+                    )
+                }
+
+                item(key = "tools", span = fullSpan) {
+                    CarePanelToolsRow(
+                        device = device,
+                        onCheckIn = onCheckIn,
+                        onShareLocation = onShareLocation,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
+
+                // Push-to-talk to the caregiver, at the end so it never hides a request.
+                item(key = "talk", span = fullSpan) {
+                    PatientIntercomBar(
+                        isActive = isLiveIntercomActive,
+                        onStartIntercom = {
+                            isLiveIntercomActive = true
+                            onStartLiveIntercom()
+                        },
+                        onStopIntercom = {
+                            isLiveIntercomActive = false
+                            onStopLiveIntercom()
+                        }
+                    )
                 }
             }
         }

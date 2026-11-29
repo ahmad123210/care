@@ -65,25 +65,20 @@ import com.example.i18n.str
 import com.example.R
 
 /**
- * Settings on the target (child / patient) phone: permissions with explanations,
- * what is shared, alert sensitivity, quiet hours, the elder-mode safe zone, and pausing.
+ * Settings on the care panel (the child's or elder's phone). The panel is a communication
+ * panel, not an admin: mode, alerts, quiet hours, safe zone, location sharing and pause are
+ * set from the caregiver's phone. Here the person only adjusts the display, grants
+ * permissions, and decides what only they can decide (health data, auto-answer).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TargetSettingsScreen(
     device: CareDevice?,
-    isLocationSharingEnabled: Boolean,
     isHealthSharingEnabled: Boolean = false,
     errorMessage: String?,
-    onToggleLocationSharing: (Boolean) -> Unit,
     onToggleHealthSharing: (Boolean) -> Unit = {},
     isLiveAutoAnswerEnabled: Boolean = false,
     onToggleLiveAutoAnswer: (Boolean) -> Unit = {},
-    onSetSoundThreshold: (Int) -> Unit,
-    onSetQuietHours: (Int, Int) -> Unit,
-    onSetHomeHere: (Int) -> Unit,
-    onClearGeofence: () -> Unit,
-    onPauseMonitoring: (Boolean) -> Unit,
     onPermissionsChanged: () -> Unit,
     onOpenPairing: () -> Unit,
     onBack: () -> Unit,
@@ -128,18 +123,22 @@ fun TargetSettingsScreen(
 
             PermissionsCard(onPermissionsChanged = onPermissionsChanged)
 
-            SettingsCard(stringResource(R.string.sharing)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.share_location), fontWeight = FontWeight.Bold)
-                        Text(stringResource(R.string.share_location_desc), fontSize = 13.sp)
-                    }
-                    Switch(checked = isLocationSharingEnabled, onCheckedChange = onToggleLocationSharing)
-                }
+            // What the caregiver set, shown read-only so the person knows what is shared.
+            SettingsCard(stringResource(R.string.panel_managed_title)) {
+                val mode = if (device?.mode == CareMode.ELDER) stringResource(R.string.mode_elder) else stringResource(R.string.mode_child)
+                Text(stringResource(R.string.panel_managed_desc), fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
-                val paused = device?.isMonitoringActive == false
-                OutlinedButton(onClick = { onPauseMonitoring(!paused) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (paused) stringResource(R.string.resume_monitoring) else stringResource(R.string.pause_monitoring))
+                Text(stringResource(R.string.panel_mode_is, mode), fontWeight = FontWeight.Bold)
+                Text(
+                    if (device?.isMonitoringActive == false) stringResource(R.string.chip_paused) else stringResource(R.string.monitoring_active),
+                    fontSize = 13.sp
+                )
+                Text(
+                    if (device?.shareLocation == false) stringResource(R.string.panel_location_off) else stringResource(R.string.panel_location_on),
+                    fontSize = 13.sp
+                )
+                if (!device?.emergencyPhone.isNullOrBlank()) {
+                    Text(stringResource(R.string.panel_quick_call_is, device?.emergencyName?.ifBlank { device.emergencyPhone } ?: ""), fontSize = 13.sp)
                 }
             }
 
@@ -168,54 +167,6 @@ fun TargetSettingsScreen(
                 }
             }
 
-            SettingsCard(stringResource(R.string.sound_sensitivity)) {
-                var threshold by remember(device?.soundThresholdDb) {
-                    mutableFloatStateOf((device?.soundThresholdDb ?: 65).toFloat())
-                }
-                Text(stringResource(R.string.sound_threshold_desc, threshold.toInt()))
-                Slider(
-                    value = threshold,
-                    onValueChange = { threshold = it },
-                    onValueChangeFinished = { onSetSoundThreshold(threshold.toInt()) },
-                    valueRange = 40f..95f
-                )
-            }
-
-            SettingsCard(stringResource(R.string.quiet_hours)) {
-                var start by remember(device?.quietHoursStart) { mutableIntStateOf(device?.quietHoursStart ?: -1) }
-                var end by remember(device?.quietHoursEnd) { mutableIntStateOf(device?.quietHoursEnd ?: -1) }
-                Text(stringResource(R.string.quiet_hours_desc), fontSize = 13.sp)
-                Spacer(Modifier.height(8.dp))
-                HourStepper(stringResource(R.string.from), start) { start = it }
-                HourStepper(stringResource(R.string.to), end) { end = it }
-                Row {
-                    TextButton(onClick = { onSetQuietHours(start, end) }) { Text(stringResource(R.string.save)) }
-                    TextButton(onClick = {
-                        start = -1; end = -1; onSetQuietHours(-1, -1)
-                    }) { Text(stringResource(R.string.clear_quiet_hours)) }
-                }
-            }
-
-            if (device?.mode == CareMode.ELDER) {
-                SettingsCard(stringResource(R.string.safe_zone)) {
-                    var radius by remember { mutableFloatStateOf((device.geofenceRadiusM.takeIf { it > 0 } ?: 300).toFloat()) }
-                    Text(
-                        if (device.geofenceRadiusM > 0) stringResource(R.string.safe_zone_on, device.geofenceRadiusM)
-                        else stringResource(R.string.safe_zone_off),
-                        fontSize = 13.sp
-                    )
-                    Text(stringResource(R.string.radius_m, radius.toInt()))
-                    Slider(value = radius, onValueChange = { radius = it }, valueRange = 100f..2000f)
-                    Row {
-                        Button(onClick = { onSetHomeHere(radius.toInt()) }) { Text(stringResource(R.string.set_home_here)) }
-                        Spacer(Modifier.width(8.dp))
-                        if (device.geofenceRadiusM > 0) {
-                            TextButton(onClick = onClearGeofence) { Text(stringResource(R.string.turn_off)) }
-                        }
-                    }
-                }
-            }
-
             SettingsCard(stringResource(R.string.caregivers)) {
                 Text(stringResource(R.string.add_caregiver_hint), fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
@@ -224,16 +175,6 @@ fun TargetSettingsScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun HourStepper(label: String, hour: Int, onChange: (Int) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, modifier = Modifier.width(40.dp))
-        TextButton(onClick = { onChange(if (hour <= 0) 23 else hour - 1) }) { Text("−") }
-        Text(if (hour in 0..23) String.format(java.util.Locale.US, "%02d:00", hour) else "--:--")
-        TextButton(onClick = { onChange(if (hour !in 0..22) 0 else hour + 1) }) { Text("+") }
     }
 }
 
@@ -289,6 +230,37 @@ fun PermissionsCard(onPermissionsChanged: () -> Unit) {
         add(PermissionRow(str(R.string.perm_location), str(R.string.perm_location_why), has(Manifest.permission.ACCESS_FINE_LOCATION) || has(Manifest.permission.ACCESS_COARSE_LOCATION)) {
             request(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
         })
+        val hasLocation = has(Manifest.permission.ACCESS_FINE_LOCATION) || has(Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 29 && hasLocation) {
+            // Android asks for "all the time" separately, only after foreground location.
+            add(PermissionRow(str(R.string.perm_background_location), str(R.string.perm_background_location_why), has(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+                request(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            })
+        }
+        add(PermissionRow(str(R.string.perm_call), str(R.string.perm_call_why), has(Manifest.permission.CALL_PHONE)) {
+            request(Manifest.permission.CALL_PHONE)
+        })
+        add(PermissionRow(str(R.string.perm_camera), str(R.string.perm_camera_why), has(Manifest.permission.CAMERA)) {
+            request(Manifest.permission.CAMERA)
+        })
+        add(PermissionRow(str(R.string.perm_overlay), str(R.string.perm_overlay_why), Settings.canDrawOverlays(context)) {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        })
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        add(PermissionRow(str(R.string.perm_dnd), str(R.string.perm_dnd_why), nm?.isNotificationPolicyAccessGranted == true) {
+            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        })
+        if (Build.VERSION.SDK_INT >= 34) {
+            add(PermissionRow(str(R.string.perm_full_screen), str(R.string.perm_full_screen_why), nm?.canUseFullScreenIntent() == true) {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            })
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             add(PermissionRow(str(R.string.perm_notifications), str(R.string.perm_notifications_why), has(Manifest.permission.POST_NOTIFICATIONS)) {
                 request(Manifest.permission.POST_NOTIFICATIONS)

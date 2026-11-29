@@ -93,6 +93,8 @@ fun ChildInteractionScreen(
     onStopFloatingVoice: () -> Unit = {},
     onDismissFloatingVoice: () -> Unit = {},
     onOpenSettings: () -> Unit,
+    onCheckIn: () -> Unit = {},
+    onShareLocation: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var isNightLightOn by remember { mutableStateOf(false) }
@@ -133,7 +135,9 @@ fun ChildInteractionScreen(
         Triple(stringResource(R.string.child_water), "💧", QuickRequestType.WATER),
         Triple(stringResource(R.string.child_bathroom), "🚻", QuickRequestType.BATHROOM),
         Triple(stringResource(R.string.child_toy), "🧸", QuickRequestType.TV),
-        Triple(stringResource(R.string.child_sleepy), "😴", QuickRequestType.LIE_DOWN)
+        Triple(stringResource(R.string.child_sleepy), "😴", QuickRequestType.LIE_DOWN),
+        Triple(stringResource(R.string.child_call_me), "☎️", QuickRequestType.CALL_ME),
+        Triple(stringResource(R.string.child_hurt), "🤕", QuickRequestType.PAIN)
     )
 
     val currentDb = device?.currentDb ?: 32
@@ -256,6 +260,13 @@ fun ChildInteractionScreen(
                     }
                 }
             }
+
+            CarePanelToolsRow(
+                device = device,
+                onCheckIn = onCheckIn,
+                onShareLocation = onShareLocation,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
 
             Text(
                 text = stringResource(R.string.child_what_to_say),

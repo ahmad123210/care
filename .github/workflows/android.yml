@@ -36,11 +36,32 @@ jobs:
           else
             echo "::warning::No GOOGLE_SERVICES_JSON secret: the APK will not connect to Firebase unless FIREBASE_* secrets are set"
           fi
+      - name: Signing key fingerprints (add these to Firebase for Google sign-in)
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            echo "debug.keystore replaced from secret"
+          fi
+          FP=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:')
+          echo "$FP"
+          {
+            echo "### Signing key of this APK"
+            echo "Add both values in Firebase console > Project settings > Your apps > com.ahmadcare > Add fingerprint."
+            echo '```'
+            echo "$FP"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Build debug APK
         env:
           FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
           FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
+          # Optional TURN relay for "Live call" between phones on mobile data.
+          WEBRTC_TURN_URL: ${{ secrets.WEBRTC_TURN_URL }}
+          WEBRTC_TURN_USER: ${{ secrets.WEBRTC_TURN_USER }}
+          WEBRTC_TURN_PASSWORD: ${{ secrets.WEBRTC_TURN_PASSWORD }}
         run: ./gradlew --no-configuration-cache assembleDebug
       - name: Upload installable APK
         uses: actions/upload-artifact@v4

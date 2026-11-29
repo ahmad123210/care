@@ -65,6 +65,11 @@ class MonitoringService : Service() {
             stopMonitoring(userRequested = true)
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_STOP_RING) {
+            com.example.tools.RingAlarm.stop()
+            cancelNotification(RING_ID)
+            return if (started) START_STICKY else START_NOT_STICKY
+        }
 
         val deviceId = prefs.targetDeviceId.value
         if (deviceId.isBlank()) {
@@ -72,26 +77,58 @@ class MonitoringService : Service() {
             return START_NOT_STICKY
         }
 
-        try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), foregroundTypes())
-        } catch (e: Exception) {
-            // E.g. started from the background on Android 12+, or a permission was revoked.
-            Log.e(TAG, "Could not start foreground monitoring", e)
+        if (!startForegroundWithFallback()) {
+            // E.g. started from the background on Android 12+ with no type allowed.
             stopSelf()
             return START_NOT_STICKY
         }
 
         if (!started) {
             started = true
+            isRunning = true
             acquireWakeLock()
             startPipelines(deviceId)
         }
         return START_STICKY
     }
 
+    private var sensorsRunning = false
+    private var messageWatcher: com.example.notifications.NewDocsWatcher? = null
+    private var handledListenAt = 0L
+    private var handledOpenAt = 0L
+    private var handledSnapshotAt = 0L
+    private var handledReminderAt = 0L
+    private var handledRingAt = 0L
+    private var handledLocateAt = 0L
+
     private fun startPipelines(deviceId: String) {
-        sensors.shareLocation = prefs.isLocationSharingEnabled()
+        sensors.shareLocation = latestDevice?.shareLocation ?: true
         sensors.startMonitoring()
+        sensorsRunning = true
+        // Requests from before this start are old news.
+        handledRingAt = System.currentTimeMillis() - 60_000L
+        handledLocateAt = handledRingAt
+        handledListenAt = handledRingAt
+        handledOpenAt = handledRingAt
+        handledSnapshotAt = handledRingAt
+        handledReminderAt = handledRingAt
+
+        // Pairing requests are approved here too, so linking works with the app closed.
+        deviceRepo.startAutoApprovingPairRequests(deviceId)
+
+        // Caregiver messages reach the notification shade even with the app closed.
+        try {
+            val messages = com.google.firebase.firestore.FirebaseFirestore.getInstance()
+                .collection("devices").document(deviceId).collection("messages")
+                .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .limit(20)
+            messageWatcher = com.example.notifications.NewDocsWatcher(messages) { doc ->
+                val msg = com.example.data.model.CareMessage.fromMap(doc.id, doc.data ?: emptyMap())
+                if (msg.senderRole == "CAREGIVER") showCaregiverMessage(msg)
+            }.start()
+        } catch (e: Exception) {
+            Log.w(TAG, "Message watcher unavailable: ${e.message}")
+        }
 
         // Child mode: on-device cry detection (the model is downloaded once).
         scope.launch(Dispatchers.IO) {
@@ -105,13 +142,13 @@ class MonitoringService : Service() {
             }
         }
 
-        // Device settings (sound threshold, pause) and caregiver changes.
+        // Settings chosen by the caregiver (mode, pause, location sharing) and remote tools.
         scope.launch {
             deviceRepo.observeTargetDevice(deviceId).collectLatest { dev ->
                 latestDevice = dev
-                if (dev != null && !dev.isMonitoringActive) {
-                    stopMonitoring(userRequested = false)
-                }
+                if (dev == null) return@collectLatest
+                applyCaregiverSettings(dev)
+                handleRemoteTools(deviceId, dev)
             }
         }
 
@@ -260,6 +297,188 @@ class MonitoringService : Service() {
         }
     }
 
+    /**
+     * The care panel follows what the caregiver set: a pause only stops the sensors, so the
+     * panel still receives messages, calls and "ring" requests and can be resumed remotely.
+     */
+    private fun applyCaregiverSettings(dev: CareDevice) {
+        if (dev.mode != prefs.currentMode.value) prefs.setCareMode(dev.mode)
+        sensors.shareLocation = dev.shareLocation
+        if (!dev.isMonitoringActive && sensorsRunning) {
+            sensors.stopMonitoring()
+            sensorsRunning = false
+        } else if (dev.isMonitoringActive && !sensorsRunning) {
+            sensors.startMonitoring()
+            sensorsRunning = true
+        }
+    }
+
+    private fun handleRemoteTools(deviceId: String, dev: CareDevice) {
+        val now = System.currentTimeMillis()
+        if (dev.ringRequestAt > handledRingAt && now - dev.ringRequestAt < REMOTE_TOOL_MAX_AGE_MS) {
+            handledRingAt = dev.ringRequestAt
+            com.example.tools.RingAlarm.start(applicationContext)
+            showRinging(dev.ringRequestedBy)
+            scope.launch {
+                deviceRepo.publishLogEntry(
+                    CareLogEntry(deviceId = deviceId, eventType = "TOOL", title = str(R.string.log_ring), details = dev.ringRequestedBy)
+                )
+            }
+        }
+        if (dev.listenRequestAt > handledListenAt && now - dev.listenRequestAt < REMOTE_TOOL_MAX_AGE_MS) {
+            handledListenAt = dev.listenRequestAt
+            recordListenClip(deviceId, dev)
+        }
+        if (dev.openAppRequestAt > handledOpenAt && now - dev.openAppRequestAt < REMOTE_TOOL_MAX_AGE_MS) {
+            handledOpenAt = dev.openAppRequestAt
+            bringAppToFront(str(R.string.open_app_notif_title), str(R.string.open_app_notif_body))
+        }
+        if (dev.snapshotRequestAt > handledSnapshotAt && now - dev.snapshotRequestAt < REMOTE_TOOL_MAX_AGE_MS) {
+            handledSnapshotAt = dev.snapshotRequestAt
+            // The photo needs the person's approval on screen, so open the app for it.
+            bringAppToFront(str(R.string.snapshot_request_title), str(R.string.snapshot_notif_body))
+        }
+        dev.activeReminderCard?.let { card ->
+            if (card.timestamp > handledReminderAt) {
+                handledReminderAt = card.timestamp
+                if (now - card.timestamp < REMOTE_TOOL_MAX_AGE_MS) {
+                    notifyMessage(card.emoji + " " + str(R.string.reminder_from_caregiver, card.title), card.message, REMINDER_ID)
+                }
+            }
+        }
+        if (dev.locationRequestAt > handledLocateAt && now - dev.locationRequestAt < REMOTE_TOOL_MAX_AGE_MS) {
+            handledLocateAt = dev.locationRequestAt
+            if (dev.shareLocation) {
+                scope.launch(Dispatchers.IO) {
+                    com.example.tools.LocationNow.fetch(applicationContext)?.let { (lat, lng) ->
+                        deviceRepo.updateTargetFields(deviceId, mapOf("latitude" to lat, "longitude" to lng, "lastHeartbeat" to System.currentTimeMillis()))
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * "Listen for 15 seconds": records a short clip and sends it to the chat. A notification
+     * tells the person on this phone while it records.
+     */
+    private fun recordListenClip(deviceId: String, dev: CareDevice) {
+        if (!granted(Manifest.permission.RECORD_AUDIO) || com.example.call.LiveCallManager.isBusy) return
+        val n = NotificationCompat.Builder(this, NotificationChannels.MONITORING)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(str(R.string.listen_notif_title))
+            .setContentText(str(R.string.listen_notif_body, dev.listenRequestedBy.ifBlank { str(R.string.a_caregiver) }))
+            .setOngoing(true)
+            .build()
+        try { androidx.core.app.NotificationManagerCompat.from(this).notify(LISTEN_ID, n) } catch (_: SecurityException) {}
+        scope.launch(Dispatchers.IO) {
+            sensors.micPaused = true
+            kotlinx.coroutines.delay(800L) // let the sound meter release the microphone
+            val clip = try {
+                com.example.tools.ClipRecorder.record(applicationContext, LISTEN_SECONDS)
+            } finally {
+                sensors.micPaused = com.example.call.LiveCallManager.isBusy
+                cancelNotification(LISTEN_ID)
+            }
+            if (clip != null) {
+                val now = System.currentTimeMillis()
+                deviceRepo.sendMessage(
+                    com.example.data.model.CareMessage(
+                        id = "listen_$now",
+                        deviceId = deviceId,
+                        senderId = deviceId,
+                        senderName = dev.effectiveDisplayName,
+                        senderRole = "PATIENT",
+                        text = str(R.string.listen_clip_message, LISTEN_SECONDS),
+                        audioBase64 = clip,
+                        audioDurationSeconds = LISTEN_SECONDS,
+                        timestamp = now
+                    )
+                )
+            }
+        }
+    }
+
+    /**
+     * Brings the app to the front. Android allows this from the background only with
+     * "Display over other apps"; otherwise a full-screen notification opens it (directly
+     * when the screen is off, with one tap when it is on).
+     */
+    private fun bringAppToFront(title: String, body: String) {
+        val intent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val canDrawOverlays = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || android.provider.Settings.canDrawOverlays(this)
+        if (canDrawOverlays) {
+            try { startActivity(intent) } catch (e: Exception) { Log.w(TAG, "Could not open app: ${e.message}") }
+        }
+        val openPi = PendingIntent.getActivity(this, 41, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(this, NotificationChannels.ALERTS)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setFullScreenIntent(openPi, true)
+            .setContentIntent(openPi)
+            .setAutoCancel(true)
+            .setTimeoutAfter(REMOTE_TOOL_MAX_AGE_MS)
+            .build()
+        try { androidx.core.app.NotificationManagerCompat.from(this).notify(OPEN_APP_ID, n) } catch (_: SecurityException) {}
+    }
+
+    private fun showCaregiverMessage(msg: com.example.data.model.CareMessage) {
+        val body = when {
+            msg.text.isNotBlank() -> msg.text
+            msg.hasAudio -> str(R.string.voice_message)
+            else -> str(R.string.photo_message)
+        }
+        notifyMessage(str(R.string.message_from_caregiver, msg.senderName.ifBlank { str(R.string.the_caregiver) }), body, msg.id.hashCode())
+    }
+
+    private fun notifyMessage(title: String, body: String, id: Int) {
+        val openPi = PendingIntent.getActivity(
+            this, 42, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = NotificationCompat.Builder(this, NotificationChannels.MESSAGES)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setContentIntent(openPi)
+            .setAutoCancel(true)
+            .build()
+        try { androidx.core.app.NotificationManagerCompat.from(this).notify(id, n) } catch (_: SecurityException) {}
+    }
+
+    private fun showRinging(requestedBy: String) {
+        val stopPi = PendingIntent.getService(
+            this, 31, Intent(this, MonitoringService::class.java).setAction(ACTION_STOP_RING),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val openPi = PendingIntent.getActivity(
+            this, 32, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = NotificationCompat.Builder(this, NotificationChannels.ALERTS)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(str(R.string.ring_notif_title))
+            .setContentText(str(R.string.ring_notif_body, requestedBy.ifBlank { str(R.string.a_caregiver) }))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setFullScreenIntent(openPi, true)
+            .setContentIntent(openPi)
+            .setDeleteIntent(stopPi)
+            .addAction(0, str(R.string.stop_ringing), stopPi)
+            .setTimeoutAfter(com.example.tools.RingAlarm.DURATION_MS)
+            .build()
+        try {
+            androidx.core.app.NotificationManagerCompat.from(this).notify(RING_ID, n)
+        } catch (_: SecurityException) {}
+    }
+
     private fun showFallCheck() {
         val okPi = PendingIntent.getBroadcast(
             this, 11, Intent(this, FallOkReceiver::class.java),
@@ -362,6 +581,32 @@ class MonitoringService : Service() {
         }
     }
 
+    /**
+     * Android 14+ refuses some foreground types when the service starts while the app is not
+     * visible (after a reboot, or when the system restarts the service). Instead of giving up,
+     * which used to stop all background work, retry with fewer types: the panel then still
+     * receives messages, calls and remote tools, and the microphone comes back on next open.
+     */
+    private fun startForegroundWithFallback(): Boolean {
+        val full = foregroundTypes()
+        val attempts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            listOf(
+                full,
+                full and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE.inv(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH
+            ).distinct()
+        } else listOf(0)
+        for (types in attempts) {
+            try {
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), types)
+                return true
+            } catch (e: Exception) {
+                Log.w(TAG, "Foreground start refused for types $types: ${e.message}")
+            }
+        }
+        return false
+    }
+
     private fun foregroundTypes(): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
         // "health" covers the motion sensor (fall detection) and needs only a normal permission.
@@ -445,6 +690,9 @@ class MonitoringService : Service() {
     override fun onDestroy() {
         // Monitoring stopped: never leave a live call running without it.
         com.example.call.LiveCallManager.hangUp()
+        com.example.tools.RingAlarm.stop()
+        messageWatcher?.stop()
+        isRunning = false
         cancelNotification(INCOMING_CALL_ID)
         cancelNotification(LIVE_CALL_ID)
         sensors.stopMonitoring()
@@ -459,10 +707,22 @@ class MonitoringService : Service() {
         private const val HEALTH_SYNC_MS = 15 * 60 * 1000L
         private const val INCOMING_CALL_ID = 4110
         private const val LIVE_CALL_ID = 4111
+        private const val RING_ID = 4112
+        private const val LISTEN_ID = 4113
+        private const val OPEN_APP_ID = 4114
+        private const val REMINDER_ID = 4115
+        private const val LISTEN_SECONDS = 15
+        /** Ring / locate requests older than this are ignored (the phone was offline). */
+        private const val REMOTE_TOOL_MAX_AGE_MS = 2 * 60 * 1000L
         private const val TAG = "MonitoringService"
         const val NOTIFICATION_ID = 4101
         const val FALL_CHECK_ID = 4103
         const val ACTION_STOP = "com.example.action.STOP_MONITORING"
+        const val ACTION_STOP_RING = "com.example.action.STOP_RING"
+
+        /** True while the monitoring service is up in this process. */
+        @Volatile var isRunning = false
+            private set
 
         fun start(context: Context) {
             try {

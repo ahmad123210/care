@@ -74,8 +74,9 @@ fun TargetPairingScreen(
     isLoading: Boolean,
     errorMessage: String? = null,
     onRegenerateCode: () -> Unit,
-    onModeChange: (CareMode) -> Unit,
     onBackToRoles: () -> Unit,
+    /** False once the phone is paired: it then stays a care panel. */
+    canChangeRole: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val isPaired = device != null && device.pairedMonitorIds.isNotEmpty()
@@ -123,37 +124,24 @@ fun TargetPairingScreen(
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Mode Selector Toggle (Child vs Elder)
+            // Child / elder mode is chosen on the caregiver's phone, never here.
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                FilterChip(
-                    selected = activeMode == CareMode.CHILD,
-                    onClick = { onModeChange(CareMode.CHILD) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.BabyChangingStation,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    label = { Text(stringResource(R.string.mode_child)) },
-                    modifier = Modifier.testTag("target_child_mode_chip")
+                Icon(
+                    imageVector = if (activeMode == CareMode.CHILD) Icons.Default.BabyChangingStation else Icons.Default.Elderly,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary
                 )
-                Spacer(modifier = Modifier.width(12.dp))
-                FilterChip(
-                    selected = activeMode == CareMode.ELDER,
-                    onClick = { onModeChange(CareMode.ELDER) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Elderly,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    label = { Text(stringResource(R.string.mode_elder)) },
-                    modifier = Modifier.testTag("target_elder_mode_chip")
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.mode_set_by_caregiver),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
                 )
             }
 
@@ -516,7 +504,7 @@ fun TargetPairingScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = stringResource(R.string.back_to_role),
+                    text = if (canChangeRole) stringResource(R.string.back_to_role) else stringResource(R.string.back),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Bold
                 )
