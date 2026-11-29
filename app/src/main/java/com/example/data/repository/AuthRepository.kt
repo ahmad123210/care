@@ -136,10 +136,11 @@ class AuthRepository {
                 context.packageName
             )
 
-            val serverClientId = if (webClientIdResId != 0) {
-                context.getString(webClientIdResId)
-            } else {
-                GOOGLE_WEB_CLIENT_ID
+            // The web client id comes from google-services.json. It only exists there once
+            // Google sign-in is enabled in Firebase and the file was downloaded again.
+            val serverClientId = if (webClientIdResId != 0) context.getString(webClientIdResId) else ""
+            if (serverClientId.isBlank()) {
+                return Result.failure(Exception(str(R.string.err_google_not_configured)))
             }
 
             val credentialManager = CredentialManager.create(context)
@@ -176,7 +177,12 @@ class AuthRepository {
             Result.failure(Exception(str(R.string.err_google_cancelled)))
         } catch (e: Exception) {
             Log.e("CareMonitorAuth", "Google sign in error", e)
-            Result.failure(Exception(str(R.string.err_google, e.localizedMessage.orEmpty())))
+            val raw = e.localizedMessage.orEmpty()
+            if (isDeveloperConsoleError(raw)) {
+                Result.failure(Exception(str(R.string.err_google_developer_console)))
+            } else {
+                Result.failure(Exception(str(R.string.err_google, raw)))
+            }
         }
     }
 
@@ -188,6 +194,13 @@ class AuthRepository {
     }
 
     companion object {
-        const val GOOGLE_WEB_CLIENT_ID = "214664036599-qds671uhmcstb2s0055gmh6j7o7so1j2.apps.googleusercontent.com"
+        /**
+         * Google returns status 10 / 28444 ("Developer console is not set up correctly") when
+         * the APK's signing SHA-1 is not registered for this package in Firebase.
+         */
+        fun isDeveloperConsoleError(message: String): Boolean =
+            message.contains("28444") ||
+                message.contains("Developer console", ignoreCase = true) ||
+                Regex("(^|\\D)10:\\s").containsMatchIn(message)
     }
 }

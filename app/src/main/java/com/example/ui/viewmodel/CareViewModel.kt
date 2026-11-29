@@ -415,7 +415,11 @@ class CareViewModel @Inject constructor(
         viewModelScope.launch { deviceRepo.rejectPairRequest(devId, request) }
     }
 
-    fun initTargetDevice() {
+    fun initTargetDevice() = setUpTargetDevice(forceNewCode = false)
+
+    private var pairingApprovedJob: Job? = null
+
+    private fun setUpTargetDevice(forceNewCode: Boolean) {
         val mode = userPrefs.currentMode.value
         if (!userPrefs.hasMonitoringConsent()) {
             _uiState.value = _uiState.value.copy(needsMonitoringConsent = true)
@@ -441,14 +445,20 @@ class CareViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(targetDeviceId = deviceId)
             startObservingDeviceData(deviceId)
 
-            observePairRequestsJob?.cancel()
-            observePairRequestsJob = launch {
-                deviceRepo.observePairRequests(deviceId).collectLatest { requests ->
-                    _uiState.value = _uiState.value.copy(pendingPairRequests = requests)
+            // This phone is a communication panel: requests carrying its code are approved
+            // automatically (here and in the background service), with no dialog to miss.
+            deviceRepo.startAutoApprovingPairRequests(deviceId)
+            if (pairingApprovedJob?.isActive != true) {
+                pairingApprovedJob = viewModelScope.launch {
+                    deviceRepo.pairingApproved.collect { req ->
+                        userPrefs.setTargetPaired(true)
+                        _uiState.value = _uiState.value.copy(isTargetPaired = true)
+                        toast(str(R.string.pairing_auto_approved, req.email.ifBlank { req.nickname.ifBlank { str(R.string.the_caregiver) } }))
+                    }
                 }
             }
 
-            val result = deviceRepo.registerTargetDevice(deviceId, mode)
+            val result = deviceRepo.registerTargetDevice(deviceId, mode, forceNewCode)
 
             result.onSuccess { dev ->
                 val isPaired = dev.pairedMonitorIds.isNotEmpty() || userPrefs.isTargetPaired()
@@ -475,10 +485,13 @@ class CareViewModel @Inject constructor(
             observeTargetJob = launch {
                 deviceRepo.observeTargetDevice(deviceId).collectLatest { updated ->
                     if (updated != null) {
-                        val isPaired = updated.pairedMonitorIds.isNotEmpty() || userPrefs.isTargetPaired()
-                        if (isPaired) {
-                            userPrefs.setTargetPaired(true)
-                        }
+                        // Unlinked by every caregiver: the phone may be set up again.
+                        val isPaired = updated.pairedMonitorIds.isNotEmpty()
+                        userPrefs.setTargetPaired(isPaired)
+                        // Child / elder mode is chosen on the caregiver's phone only.
+                        if (updated.mode != userPrefs.currentMode.value) userPrefs.setCareMode(updated.mode)
+                        // Resumed remotely: make sure the background service runs again.
+                        if (isPaired && !MonitoringService.isRunning && userPrefs.hasMonitoringConsent()) MonitoringService.start(getApplication())
                         _uiState.value = _uiState.value.copy(
                             targetDevice = updated,
                             isTargetPaired = isPaired
@@ -507,14 +520,104 @@ class CareViewModel @Inject constructor(
     }
 
     fun regenerateTargetCode() {
-        initTargetDevice()
+        setUpTargetDevice(forceNewCode = true)
     }
 
-    fun setTargetModeLocally(mode: CareMode) {
-        userPrefs.setCareMode(mode)
+    private fun toast(text: String) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(getApplication(), text, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // --- Care panel tools (the person on the monitored phone) ---
+
+    /** "I'm OK": reassures caregivers without opening a request they must resolve. */
+    fun sendCheckIn() {
         val devId = userPrefs.targetDeviceId.value
+        if (devId.isBlank()) return
         viewModelScope.launch {
-            deviceRepo.switchCareMode(devId, mode)
+            val now = System.currentTimeMillis()
+            deviceRepo.updateTargetFields(devId, mapOf("lastCheckInAt" to now))
+            deviceRepo.sendMessage(
+                CareMessage(
+                    id = "ok_$now",
+                    deviceId = devId,
+                    senderId = devId,
+                    senderName = _uiState.value.targetDevice?.effectiveDisplayName ?: str(R.string.patient_device),
+                    senderRole = "PATIENT",
+                    text = str(R.string.checkin_message),
+                    timestamp = now
+                )
+            )
+            deviceRepo.publishLogEntry(
+                CareLogEntry(deviceId = devId, eventType = "CHECKIN", title = str(R.string.log_checkin), details = "")
+            )
+            audioManager.speakAloud(str(R.string.checkin_sent))
+            toast(str(R.string.checkin_sent))
+        }
+    }
+
+    /** Sends a fresh location fix right away. */
+    fun sendMyLocationNow() {
+        val devId = userPrefs.targetDeviceId.value
+        if (devId.isBlank()) return
+        viewModelScope.launch {
+            val fix = com.example.tools.LocationNow.fetch(getApplication())
+            if (fix == null) {
+                toast(str(R.string.location_unavailable))
+                return@launch
+            }
+            deviceRepo.updateTargetFields(devId, mapOf("latitude" to fix.first, "longitude" to fix.second, "lastHeartbeat" to System.currentTimeMillis()))
+            deviceRepo.publishLogEntry(
+                CareLogEntry(deviceId = devId, eventType = "LOCATION", title = str(R.string.log_location_shared), details = "")
+            )
+            toast(str(R.string.location_sent))
+        }
+    }
+
+    // --- Remote tools (caregiver) ---
+
+    /** Makes the care panel ring loudly for 30 seconds, even on silent. */
+    fun ringDevice(deviceId: String) {
+        viewModelScope.launch {
+            val res = deviceRepo.updateTargetFields(
+                deviceId,
+                mapOf("ringRequestAt" to System.currentTimeMillis(), "ringRequestedBy" to _uiState.value.session.email)
+            )
+            _uiState.value = _uiState.value.copy(
+                infoMessage = if (res.isSuccess) str(R.string.ring_sent) else str(R.string.tool_failed, res.exceptionOrNull()?.localizedMessage.orEmpty())
+            )
+        }
+    }
+
+    /** Asks the care panel for a fresh location fix. */
+    fun requestDeviceLocation(deviceId: String) {
+        viewModelScope.launch {
+            val res = deviceRepo.updateTargetFields(deviceId, mapOf("locationRequestAt" to System.currentTimeMillis()))
+            _uiState.value = _uiState.value.copy(
+                infoMessage = if (res.isSuccess) str(R.string.locate_sent) else str(R.string.tool_failed, res.exceptionOrNull()?.localizedMessage.orEmpty())
+            )
+        }
+    }
+
+    /** Saves the care panel settings chosen on the caregiver's phone. */
+    fun saveDeviceSettings(deviceId: String, fields: Map<String, Any>) {
+        if (fields.isEmpty()) return
+        viewModelScope.launch {
+            val res = deviceRepo.updateTargetFields(deviceId, fields)
+            if (res.isSuccess) {
+                deviceRepo.publishLogEntry(
+                    CareLogEntry(
+                        deviceId = deviceId,
+                        eventType = "SETTINGS",
+                        title = str(R.string.log_settings_changed),
+                        details = _uiState.value.session.email
+                    )
+                )
+            }
+            _uiState.value = _uiState.value.copy(
+                infoMessage = if (res.isSuccess) str(R.string.device_settings_saved) else str(R.string.no_settings_permission)
+            )
         }
     }
 

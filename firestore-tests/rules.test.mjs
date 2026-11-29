@@ -139,7 +139,10 @@ describe("pairing", () => {
   test("codes can be read by id but not listed", async () => {
     await assertSucceeds(getDoc(doc(user(STRANGER), "pairing_codes", "123456")));
     await assertFails(getDocs(collection(user(STRANGER), "pairing_codes")));
-    await assertFails(getDoc(doc(target(), "pairing_codes", "123456")));
+    // A target phone may read back its own codes (to check incoming requests), not others'.
+    await assertSucceeds(getDoc(doc(target(), "pairing_codes", "123456")));
+    const otherTarget = env.authenticatedContext("other-target", { firebase: { sign_in_provider: "anonymous" } }).firestore();
+    await assertFails(getDoc(doc(otherTarget, "pairing_codes", "123456")));
   });
 
   test("a caregiver can request pairing with a valid code only", async () => {

@@ -22,7 +22,13 @@ import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
@@ -41,7 +47,8 @@ import com.example.R
  * credentials and is checked by `firestore.rules`:
  *
  *   devices/{deviceId}                      deviceId == anonymous uid of the target phone
- *   devices/{deviceId}/pairRequests/{uid}   caregiver asks to pair, target approves
+ *   devices/{deviceId}/pairRequests/{uid}   caregiver asks to pair; the target phone checks
+ *                                           the code and approves it by itself
  *   devices/{deviceId}/messages|logs|medicines|team
  *   pairing_codes/{code}                    short-lived code -> deviceId
  */
@@ -74,6 +81,9 @@ class DeviceRepository {
         /** Pairing codes are valid for 10 minutes. */
         const val PAIRING_CODE_TTL_MS = 10 * 60 * 1000L
 
+        /** A code with less time than this left is replaced instead of being shown again. */
+        private const val MIN_CODE_LIFETIME_MS = 3 * 60 * 1000L
+
         private const val MESSAGE_LIMIT = 200L
         private const val LOG_LIMIT = 300L
 
@@ -102,7 +112,11 @@ class DeviceRepository {
      * Target device registers itself and publishes a fresh, short-lived pairing code.
      * [deviceId] must be the target's own Firebase Auth uid.
      */
-    suspend fun registerTargetDevice(deviceId: String, initialMode: CareMode): Result<CareDevice> = withContext(Dispatchers.IO) {
+    suspend fun registerTargetDevice(
+        deviceId: String,
+        initialMode: CareMode,
+        forceNewCode: Boolean = false
+    ): Result<CareDevice> = withContext(Dispatchers.IO) {
         val db = firestore ?: return@withContext Result.failure(Exception(str(R.string.firebase_not_ready)))
         if (deviceId.isBlank()) return@withContext Result.failure(Exception(str(R.string.no_device_identity)))
 
@@ -113,6 +127,29 @@ class DeviceRepository {
             val ref = db.collection(COLLECTION_DEVICES).document(deviceId)
             val existingSnap = try { ref.get().await() } catch (_: Exception) { null }
             val existing = existingSnap?.takeIf { it.exists() }?.let { CareDevice.fromMap(it.id, it.data ?: emptyMap()) }
+
+            // Keep the code on screen while it is still valid. Replacing it every time the
+            // screen reloads (after a permission prompt, for example) used to invalidate the
+            // code the caregiver was typing, so the pairing request never arrived.
+            val now = System.currentTimeMillis()
+            val reusable = !forceNewCode && existing != null &&
+                existing.pairingCode.isNotBlank() &&
+                existing.pairingCodeExpiresAt - now > MIN_CODE_LIFETIME_MS &&
+                codeStillPublished(existing.pairingCode, deviceId)
+            if (reusable && existing != null) {
+                val fields = mutableMapOf<String, Any>(
+                    "deviceId" to deviceId,
+                    "lastHeartbeat" to now,
+                    "isOnline" to true
+                )
+                if (existing.pairedMonitorIds.isEmpty()) fields["mode"] = initialMode.name
+                ref.set(fields, SetOptions.merge()).await()
+                val device = existing.copy(lastHeartbeat = now, isOnline = true)
+                val map = sharedDeviceRegistry.value.toMutableMap()
+                map[deviceId] = device
+                sharedDeviceRegistry.value = map
+                return@withContext Result.success(device)
+            }
 
             // Remove the previous code so it cannot be reused.
             existing?.pairingCode?.takeIf { it.isNotBlank() }?.let { old ->
@@ -140,27 +177,32 @@ class DeviceRepository {
             if (code.isBlank()) return@withContext Result.failure(Exception(str(R.string.pair_code_create_failed)))
 
             // Only target-owned fields are written; caregivers are never overwritten.
+            // Mode (child / elder) and pause are chosen by the caregiver once paired, so they
+            // are only written for a phone that nobody has paired with yet.
             val fields = mutableMapOf<String, Any>(
                 "deviceId" to deviceId,
-                "mode" to initialMode.name,
                 "pairingCode" to code,
                 "pairingCodeExpiresAt" to expiresAt,
                 "lastHeartbeat" to System.currentTimeMillis(),
-                "isOnline" to true,
-                "isMonitoringActive" to true
+                "isOnline" to true
             )
+            if (existing == null || existing.pairedMonitorIds.isEmpty()) {
+                fields["mode"] = initialMode.name
+                fields["isMonitoringActive"] = true
+            }
             if (existing == null) {
                 fields["name"] = str(R.string.target_device_default_name)
                 fields["pairedMonitorIds"] = emptyList<String>()
             }
             ref.set(fields, SetOptions.merge()).await()
 
-            val device = (existing ?: CareDevice(deviceId = deviceId, name = str(R.string.target_device_default_name))).copy(
-                mode = initialMode,
+            val base = existing ?: CareDevice(deviceId = deviceId, name = str(R.string.target_device_default_name))
+            val device = base.copy(
+                mode = if (base.pairedMonitorIds.isEmpty()) initialMode else base.mode,
                 pairingCode = code,
                 pairingCodeExpiresAt = expiresAt,
                 lastHeartbeat = System.currentTimeMillis(),
-                isMonitoringActive = true
+                isMonitoringActive = if (base.pairedMonitorIds.isEmpty()) true else base.isMonitoringActive
             )
             val map = sharedDeviceRegistry.value.toMutableMap()
             map[deviceId] = device
@@ -172,7 +214,11 @@ class DeviceRepository {
         }
     }
 
-    /** Target observes caregivers waiting for approval. */
+    /**
+     * Target observes caregivers' pairing requests. A listener error (no network yet, token
+     * not refreshed) used to end the listener for good; now it reconnects. Timestamps come
+     * from the caregiver's clock, so they are not compared with this phone's clock.
+     */
     fun observePairRequests(deviceId: String): Flow<List<PairRequest>> = callbackFlow {
         val col = sub(deviceId, SUB_REQUESTS)
         var reg: ListenerRegistration? = null
@@ -180,12 +226,12 @@ class DeviceRepository {
             reg = col.addSnapshotListener { snap, err ->
                 if (err != null) {
                     Log.w(TAG, "Pair requests listener: ${err.message}")
+                    close(err)
                     return@addSnapshotListener
                 }
-                val now = System.currentTimeMillis()
                 val items = snap?.documents
                     ?.map { PairRequest.fromMap(it.data ?: emptyMap()) }
-                    ?.filter { it.monitorUid.isNotBlank() && now - it.createdAt < PAIRING_CODE_TTL_MS }
+                    ?.filter { it.monitorUid.isNotBlank() }
                     ?.sortedBy { it.createdAt }
                     ?: emptyList()
                 trySend(items)
@@ -194,6 +240,63 @@ class DeviceRepository {
             trySend(emptyList())
         }
         awaitClose { reg?.remove() }
+    }.retryWhen { cause, attempt ->
+        Log.w(TAG, "Pair requests listener restarting (${attempt + 1}): ${cause.message}")
+        delay(minOf(30_000L, 2_000L * (attempt + 1)))
+        true
+    }
+
+    private val autoApproveJobs = mutableMapOf<String, Job>()
+    private val _pairingApproved = MutableSharedFlow<PairRequest>(extraBufferCapacity = 4)
+
+    /** Emits each caregiver that this phone has just linked with. */
+    val pairingApproved: SharedFlow<PairRequest> = _pairingApproved.asSharedFlow()
+
+    /**
+     * The target phone is a communication panel, not an admin: a request that carries this
+     * phone's valid code is approved automatically, with no dialog to miss. Called from the
+     * screen and from the background service, so it works with the app closed. Idempotent.
+     */
+    @Synchronized
+    fun startAutoApprovingPairRequests(deviceId: String) {
+        if (deviceId.isBlank() || autoApproveJobs[deviceId]?.isActive == true) return
+        autoApproveJobs.keys.filter { it != deviceId }.forEach { autoApproveJobs.remove(it)?.cancel() }
+        autoApproveJobs[deviceId] = ioScope.launch {
+            observePairRequests(deviceId).collect { requests ->
+                for (req in requests) {
+                    val valid = isRequestCodeValid(deviceId, req) ?: continue // offline: retry on next snapshot
+                    if (valid) {
+                        approvePairRequest(deviceId, req).onSuccess { _pairingApproved.tryEmit(req) }
+                    } else {
+                        // Wrong or replaced code: drop it so the caregiver can try again.
+                        Log.w(TAG, "Ignoring pairing request with a code this phone did not issue")
+                        rejectPairRequest(deviceId, req)
+                    }
+                }
+            }
+        }
+    }
+
+    /** null when it could not be checked (offline). */
+    private suspend fun isRequestCodeValid(deviceId: String, req: PairRequest): Boolean? {
+        val db = firestore ?: return null
+        if (req.code.isBlank()) return false
+        return try {
+            val dev = db.collection(COLLECTION_DEVICES).document(deviceId).get().await()
+            if (req.monitorUid in (dev.get("pairedMonitorIds") as? List<*>).orEmpty()) return true
+            dev.getString("pairingCode") == req.code || codeStillPublished(req.code, deviceId)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not check pairing code: ${e.message}")
+            null
+        }
+    }
+
+    /** True while pairing_codes/{code} still points at this device. */
+    private suspend fun codeStillPublished(code: String, deviceId: String): Boolean = try {
+        val snap = firestore?.collection(COLLECTION_CODES)?.document(code)?.get()?.await()
+        snap != null && snap.exists() && snap.getString("deviceId") == deviceId
+    } catch (_: Exception) {
+        false
     }
 
     /** Target approves a caregiver: adds it to pairedMonitorIds and retires the code. */

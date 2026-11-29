@@ -65,6 +65,11 @@ class MonitoringService : Service() {
             stopMonitoring(userRequested = true)
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_STOP_RING) {
+            com.example.tools.RingAlarm.stop()
+            cancelNotification(RING_ID)
+            return if (started) START_STICKY else START_NOT_STICKY
+        }
 
         val deviceId = prefs.targetDeviceId.value
         if (deviceId.isBlank()) {
@@ -83,15 +88,27 @@ class MonitoringService : Service() {
 
         if (!started) {
             started = true
+            isRunning = true
             acquireWakeLock()
             startPipelines(deviceId)
         }
         return START_STICKY
     }
 
+    private var sensorsRunning = false
+    private var handledRingAt = 0L
+    private var handledLocateAt = 0L
+
     private fun startPipelines(deviceId: String) {
-        sensors.shareLocation = prefs.isLocationSharingEnabled()
+        sensors.shareLocation = latestDevice?.shareLocation ?: true
         sensors.startMonitoring()
+        sensorsRunning = true
+        // Requests from before this start are old news.
+        handledRingAt = System.currentTimeMillis() - 60_000L
+        handledLocateAt = handledRingAt
+
+        // Pairing requests are approved here too, so linking works with the app closed.
+        deviceRepo.startAutoApprovingPairRequests(deviceId)
 
         // Child mode: on-device cry detection (the model is downloaded once).
         scope.launch(Dispatchers.IO) {
@@ -105,13 +122,13 @@ class MonitoringService : Service() {
             }
         }
 
-        // Device settings (sound threshold, pause) and caregiver changes.
+        // Settings chosen by the caregiver (mode, pause, location sharing) and remote tools.
         scope.launch {
             deviceRepo.observeTargetDevice(deviceId).collectLatest { dev ->
                 latestDevice = dev
-                if (dev != null && !dev.isMonitoringActive) {
-                    stopMonitoring(userRequested = false)
-                }
+                if (dev == null) return@collectLatest
+                applyCaregiverSettings(dev)
+                handleRemoteTools(deviceId, dev)
             }
         }
 
@@ -258,6 +275,72 @@ class MonitoringService : Service() {
                 }
             }
         }
+    }
+
+    /**
+     * The care panel follows what the caregiver set: a pause only stops the sensors, so the
+     * panel still receives messages, calls and "ring" requests and can be resumed remotely.
+     */
+    private fun applyCaregiverSettings(dev: CareDevice) {
+        if (dev.mode != prefs.currentMode.value) prefs.setCareMode(dev.mode)
+        sensors.shareLocation = dev.shareLocation
+        if (!dev.isMonitoringActive && sensorsRunning) {
+            sensors.stopMonitoring()
+            sensorsRunning = false
+        } else if (dev.isMonitoringActive && !sensorsRunning) {
+            sensors.startMonitoring()
+            sensorsRunning = true
+        }
+    }
+
+    private fun handleRemoteTools(deviceId: String, dev: CareDevice) {
+        val now = System.currentTimeMillis()
+        if (dev.ringRequestAt > handledRingAt && now - dev.ringRequestAt < REMOTE_TOOL_MAX_AGE_MS) {
+            handledRingAt = dev.ringRequestAt
+            com.example.tools.RingAlarm.start(applicationContext)
+            showRinging(dev.ringRequestedBy)
+            scope.launch {
+                deviceRepo.publishLogEntry(
+                    CareLogEntry(deviceId = deviceId, eventType = "TOOL", title = str(R.string.log_ring), details = dev.ringRequestedBy)
+                )
+            }
+        }
+        if (dev.locationRequestAt > handledLocateAt && now - dev.locationRequestAt < REMOTE_TOOL_MAX_AGE_MS) {
+            handledLocateAt = dev.locationRequestAt
+            if (dev.shareLocation) {
+                scope.launch(Dispatchers.IO) {
+                    com.example.tools.LocationNow.fetch(applicationContext)?.let { (lat, lng) ->
+                        deviceRepo.updateTargetFields(deviceId, mapOf("latitude" to lat, "longitude" to lng, "lastHeartbeat" to System.currentTimeMillis()))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showRinging(requestedBy: String) {
+        val stopPi = PendingIntent.getService(
+            this, 31, Intent(this, MonitoringService::class.java).setAction(ACTION_STOP_RING),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val openPi = PendingIntent.getActivity(
+            this, 32, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val n = NotificationCompat.Builder(this, NotificationChannels.ALERTS)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(str(R.string.ring_notif_title))
+            .setContentText(str(R.string.ring_notif_body, requestedBy.ifBlank { str(R.string.a_caregiver) }))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setFullScreenIntent(openPi, true)
+            .setContentIntent(openPi)
+            .setDeleteIntent(stopPi)
+            .addAction(0, str(R.string.stop_ringing), stopPi)
+            .setTimeoutAfter(com.example.tools.RingAlarm.DURATION_MS)
+            .build()
+        try {
+            androidx.core.app.NotificationManagerCompat.from(this).notify(RING_ID, n)
+        } catch (_: SecurityException) {}
     }
 
     private fun showFallCheck() {
@@ -445,6 +528,8 @@ class MonitoringService : Service() {
     override fun onDestroy() {
         // Monitoring stopped: never leave a live call running without it.
         com.example.call.LiveCallManager.hangUp()
+        com.example.tools.RingAlarm.stop()
+        isRunning = false
         cancelNotification(INCOMING_CALL_ID)
         cancelNotification(LIVE_CALL_ID)
         sensors.stopMonitoring()
@@ -459,10 +544,18 @@ class MonitoringService : Service() {
         private const val HEALTH_SYNC_MS = 15 * 60 * 1000L
         private const val INCOMING_CALL_ID = 4110
         private const val LIVE_CALL_ID = 4111
+        private const val RING_ID = 4112
+        /** Ring / locate requests older than this are ignored (the phone was offline). */
+        private const val REMOTE_TOOL_MAX_AGE_MS = 2 * 60 * 1000L
         private const val TAG = "MonitoringService"
         const val NOTIFICATION_ID = 4101
         const val FALL_CHECK_ID = 4103
         const val ACTION_STOP = "com.example.action.STOP_MONITORING"
+        const val ACTION_STOP_RING = "com.example.action.STOP_RING"
+
+        /** True while the monitoring service is up in this process. */
+        @Volatile var isRunning = false
+            private set
 
         fun start(context: Context) {
             try {

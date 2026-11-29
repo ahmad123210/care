@@ -17,6 +17,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,6 +32,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.CareDevice
 import com.example.data.model.PairRequest
 import androidx.compose.ui.res.stringResource
 import com.example.R
@@ -161,4 +172,93 @@ fun MonitoringActiveBadge(modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+/**
+ * Tools on the care panel: call the caregiver's number, tell caregivers "I'm OK", send the
+ * current location, and a torch. The caregiver chooses the number in the panel settings.
+ */
+@Composable
+fun CarePanelToolsRow(
+    device: CareDevice?,
+    onCheckIn: () -> Unit,
+    onShareLocation: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val phone = device?.emergencyPhone.orEmpty()
+    var torchOn by remember { mutableStateOf(false) }
+    val hasTorch = remember { com.example.tools.Flashlight.isAvailable(context) }
+
+    fun dial(direct: Boolean) {
+        val uri = android.net.Uri.parse("tel:$phone")
+        val intent = if (direct) android.content.Intent(android.content.Intent.ACTION_CALL, uri)
+        else android.content.Intent(android.content.Intent.ACTION_DIAL, uri)
+        try {
+            context.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(context, R.string.call_not_possible, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+    val callPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted -> dial(direct = granted) }
+
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = modifier.fillMaxWidth()) {
+        com.example.ui.components.QuickActionTile(
+            icon = Icons.Default.Call,
+            label = if (device?.emergencyName.isNullOrBlank()) stringResource(R.string.tool_call_caregiver)
+            else stringResource(R.string.tool_call_name, device!!.emergencyName),
+            onClick = {
+                if (phone.isBlank()) {
+                    android.widget.Toast.makeText(context, R.string.call_number_not_set, android.widget.Toast.LENGTH_LONG).show()
+                } else if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CALL_PHONE) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    dial(direct = true)
+                } else {
+                    callPermission.launch(android.Manifest.permission.CALL_PHONE)
+                }
+            },
+            tint = Color(0xFF059669),
+            container = Color(0xFF059669).copy(alpha = 0.12f),
+            modifier = Modifier.weight(1f).testTag("panel_call_caregiver")
+        )
+        com.example.ui.components.QuickActionTile(
+            icon = Icons.Default.CheckCircle,
+            label = stringResource(R.string.im_ok),
+            onClick = onCheckIn,
+            modifier = Modifier.weight(1f).testTag("panel_check_in")
+        )
+        com.example.ui.components.QuickActionTile(
+            icon = Icons.Default.LocationOn,
+            label = stringResource(R.string.tool_send_location),
+            onClick = onShareLocation,
+            tint = MaterialTheme.colorScheme.tertiary,
+            container = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
+            modifier = Modifier.weight(1f).testTag("panel_send_location")
+        )
+        if (hasTorch) {
+            com.example.ui.components.QuickActionTile(
+                icon = Icons.Default.FlashlightOn,
+                label = stringResource(R.string.tool_flashlight),
+                onClick = { torchOn = com.example.tools.Flashlight.toggle(context) ?: false },
+                tint = if (torchOn) Color(0xFF854D0E) else MaterialTheme.colorScheme.onSurfaceVariant,
+                container = if (torchOn) Color(0xFFFDE047) else MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.weight(1f).testTag("panel_flashlight")
+            )
+        }
+    }
+}
+
+/** Shown while a caregiver makes this phone ring. */
+@Composable
+fun RingingDialog(onStop: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onStop,
+        icon = { Icon(Icons.Default.NotificationsActive, contentDescription = null) },
+        title = { Text(stringResource(R.string.ring_notif_title)) },
+        text = { Text(stringResource(R.string.ring_dialog_body)) },
+        confirmButton = { Button(onClick = onStop) { Text(stringResource(R.string.stop_ringing)) } }
+    )
 }

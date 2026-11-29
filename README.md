@@ -35,7 +35,16 @@ View your app in AI Studio: https://ai.studio/apps/46ae12f1-5ef9-417f-a724-470b1
    gsutil lifecycle set storage-lifecycle.json gs://<your-bucket>
    ```
 4. App Check: register the app with Play Integrity, add debug tokens for test devices, then enforce.
-5. Restrict the Android API key to package `com.ahmadcare` and your signing SHA-1.
+5. Google sign-in: debug APKs (local and CI) are signed with the committed `debug.keystore`,
+   so their fingerprint never changes. Add it in Firebase > Project settings > Your apps >
+   `com.ahmadcare` > Add fingerprint, then download `google-services.json` again:
+   ```
+   SHA1:   BB:4A:87:EB:BD:BD:04:C9:01:CD:98:1C:3D:4E:05:92:A2:B0:5E:A1
+   SHA256: C0:98:F4:1F:EB:AF:A6:C5:B2:BD:32:3A:86:37:80:6A:59:EB:A6:A7:2E:39:4C:C9:BB:0A:95:FA:A9:A0:47:B3
+   ```
+   Every CI run also prints the fingerprint in its summary. The debug key is public on purpose;
+   Play releases use a separate upload key. Restrict the Android API key to `com.ahmadcare`
+   and these fingerprints.
 6. Enable Firebase AI Logic (Gemini) for the daily summary.
 
 ### Tests

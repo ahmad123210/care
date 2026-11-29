@@ -45,6 +45,8 @@ import androidx.compose.material.icons.filled.Medication
 import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -176,6 +178,9 @@ fun MonitorDashboardScreen(
     showSendReminderDialog: Boolean = false,
     onOpenSendReminderDialog: () -> Unit = {},
     onStartLiveCall: (deviceId: String) -> Unit = {},
+    onRingDevice: (deviceId: String) -> Unit = {},
+    onRequestDeviceLocation: (deviceId: String) -> Unit = {},
+    onSaveDeviceSettings: (deviceId: String, fields: Map<String, Any>) -> Unit = { _, _ -> },
     onSendReminderCard: (title: String, message: String, emoji: String) -> Unit = { _, _, _ -> },
     onDismissSendReminderDialog: () -> Unit = {},
     onResolveActiveRequest: (deviceId: String) -> Unit,
@@ -499,7 +504,10 @@ fun MonitorDashboardScreen(
                     onOpenSendReminder = onOpenSendReminderDialog,
                     onStartLiveCall = onStartLiveCall,
                     onRequestSnapshot = onRequestSnapshot,
-                    onOpenChat = { onTabSelected(1) }
+                    onOpenChat = { onTabSelected(1) },
+                    onRingDevice = onRingDevice,
+                    onRequestDeviceLocation = onRequestDeviceLocation,
+                    onSaveDeviceSettings = onSaveDeviceSettings
                 )
                 1 -> WhatsAppChatView(
                     targetName = selectedDevice?.effectiveDisplayName ?: stringResource(R.string.patient_device),
@@ -623,7 +631,10 @@ private fun LiveDevicesTabContent(
     onOpenSendReminder: () -> Unit,
     onStartLiveCall: (String) -> Unit = {},
     onRequestSnapshot: () -> Unit = {},
-    onOpenChat: () -> Unit = {}
+    onOpenChat: () -> Unit = {},
+    onRingDevice: (String) -> Unit = {},
+    onRequestDeviceLocation: (String) -> Unit = {},
+    onSaveDeviceSettings: (String, Map<String, Any>) -> Unit = { _, _ -> }
 ) {
     if (devices.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -722,7 +733,10 @@ private fun LiveDevicesTabContent(
                         onOpenChat = {
                             onSelectDevice(device.deviceId)
                             onOpenChat()
-                        }
+                        },
+                        onRing = { onRingDevice(device.deviceId) },
+                        onLocate = { onRequestDeviceLocation(device.deviceId) },
+                        onSaveSettings = { fields -> onSaveDeviceSettings(device.deviceId, fields) }
                     )
                 }
             }
@@ -771,9 +785,13 @@ private fun CareDeviceLiveCard(
     onOpenSendReminder: () -> Unit,
     onStartLiveCall: () -> Unit = {},
     onRequestSnapshot: () -> Unit = {},
-    onOpenChat: () -> Unit = {}
+    onOpenChat: () -> Unit = {},
+    onRing: () -> Unit = {},
+    onLocate: () -> Unit = {},
+    onSaveSettings: (Map<String, Any>) -> Unit = {}
 ) {
     val status = CareTheme.status
+    var showSettings by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val isChild = device.mode == CareMode.CHILD
     val isLoudNoise = device.currentDb > device.soundThresholdDb
@@ -857,6 +875,11 @@ private fun CareDeviceLiveCard(
                             onClick = { showMore = false; onOpenEditName() }
                         )
                         DropdownMenuItem(
+                            text = { Text(stringResource(R.string.device_settings_title)) },
+                            leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                            onClick = { showMore = false; showSettings = true }
+                        )
+                        DropdownMenuItem(
                             text = { Text(if (isChild) stringResource(R.string.switch_to_elder) else stringResource(R.string.switch_to_child)) },
                             leadingIcon = { Icon(Icons.Default.SwapHoriz, contentDescription = null) },
                             onClick = { showMore = false; onSwitchMode(if (isChild) CareMode.ELDER else CareMode.CHILD) }
@@ -876,6 +899,9 @@ private fun CareDeviceLiveCard(
                 if (!device.missedMedicineAlert.isNullOrBlank()) add(Triple(stringResource(R.string.chip_missed_dose), status.warning, status.warningContainer))
                 if (!device.isMonitoringActive) add(Triple(stringResource(R.string.chip_paused), status.offline, MaterialTheme.colorScheme.surfaceVariant))
                 if (device.isQuietHour(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))) add(Triple(stringResource(R.string.chip_quiet_hours), MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.surfaceVariant))
+                if (device.lastCheckInAt > 0 && now - device.lastCheckInAt < 12 * 60 * 60 * 1000L) {
+                    add(Triple(stringResource(R.string.chip_checked_in, timeAgo(device.lastCheckInAt, now)), status.success, status.successContainer))
+                }
             }
             if (chips.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
@@ -973,7 +999,42 @@ private fun CareDeviceLiveCard(
                     modifier = Modifier.weight(1f)
                 )
             }
+
+            // Remote tools: find the phone, refresh its location, and the panel settings.
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                QuickActionTile(
+                    icon = Icons.Default.NotificationsActive,
+                    label = stringResource(R.string.tool_ring),
+                    onClick = onRing,
+                    enabled = online,
+                    tint = status.danger,
+                    container = status.dangerContainer,
+                    modifier = Modifier.weight(1f).testTag("ring_device_${device.deviceId}")
+                )
+                QuickActionTile(
+                    icon = Icons.Default.MyLocation,
+                    label = stringResource(R.string.tool_locate),
+                    onClick = onLocate,
+                    enabled = online && device.shareLocation,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    container = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
+                    modifier = Modifier.weight(1f).testTag("locate_device_${device.deviceId}")
+                )
+                QuickActionTile(
+                    icon = Icons.Default.Settings,
+                    label = stringResource(R.string.tool_settings),
+                    onClick = { showSettings = true },
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    container = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.weight(1f).testTag("device_settings_${device.deviceId}")
+                )
+            }
         }
+    }
+
+    if (showSettings) {
+        DeviceSettingsDialog(device = device, onSave = onSaveSettings, onDismiss = { showSettings = false })
     }
 
     if (showUnlinkConfirm) {

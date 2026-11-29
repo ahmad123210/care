@@ -30,7 +30,6 @@ import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.InfoMessageDialog
 import com.example.ui.screens.MonitoringActiveBadge
 import com.example.ui.screens.MonitoringConsentScreen
-import com.example.ui.screens.PairRequestDialog
 import com.example.ui.screens.ChildInteractionScreen
 import com.example.ui.screens.MonitorDashboardScreen
 import com.example.ui.screens.PatientInteractionScreen
@@ -151,11 +150,15 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                 } else {
                     val isPaired = uiState.isTargetPaired || (uiState.targetDevice != null && uiState.targetDevice!!.pairedMonitorIds.isNotEmpty())
 
+                    val backContext = androidx.compose.ui.platform.LocalContext.current
                     BackHandler {
                         if (showPairingFromSettings) {
                             showPairingFromSettings = false
                         } else if (showTargetSettingsScreen) {
                             showTargetSettingsScreen = false
+                        } else if (isPaired) {
+                            // A paired phone stays a care panel: Back only leaves the app.
+                            (backContext as? android.app.Activity)?.moveTaskToBack(true)
                         } else {
                             careViewModel.resetRole()
                         }
@@ -179,7 +182,9 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                                 onPlayFloatingVoice = { uiState.activeFloatingVoiceMessage?.let { careViewModel.playMessageAudio(it) } },
                                 onStopFloatingVoice = careViewModel::stopPlayingAudio,
                                 onDismissFloatingVoice = careViewModel::dismissFloatingVoiceMessage,
-                                onOpenSettings = { showTargetSettingsScreen = true }
+                                onOpenSettings = { showTargetSettingsScreen = true },
+                                onCheckIn = careViewModel::sendCheckIn,
+                                onShareLocation = careViewModel::sendMyLocationNow
                             )
                         } else {
                             PatientInteractionScreen(
@@ -205,24 +210,19 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                                 onAcknowledgeMedicine = careViewModel::acknowledgeMedicine,
                                 onDismissReminderCard = { careViewModel.dismissReminderCard(uiState.targetDevice?.deviceId ?: "") },
                                 onToggleVoiceCommand = careViewModel::toggleVoiceCommand,
-                                onOpenSettings = { showTargetSettingsScreen = true }
+                                onOpenSettings = { showTargetSettingsScreen = true },
+                                onCheckIn = careViewModel::sendCheckIn,
+                                onShareLocation = careViewModel::sendMyLocationNow
                             )
                         }
                     } else if (isPaired && !showPairingFromSettings) {
                         TargetSettingsScreen(
                             device = uiState.targetDevice,
-                            isLocationSharingEnabled = careViewModel.isLocationSharingEnabled(),
                             isHealthSharingEnabled = careViewModel.isHealthSharingEnabled(),
                             onToggleHealthSharing = careViewModel::setHealthSharing,
                             isLiveAutoAnswerEnabled = careViewModel.isLiveAutoAnswerEnabled(),
                             onToggleLiveAutoAnswer = careViewModel::setLiveAutoAnswer,
                             errorMessage = uiState.targetErrorMessage,
-                            onToggleLocationSharing = careViewModel::setLocationSharing,
-                            onSetSoundThreshold = careViewModel::setSoundThreshold,
-                            onSetQuietHours = careViewModel::setQuietHours,
-                            onSetHomeHere = careViewModel::setHomeAtCurrentLocation,
-                            onClearGeofence = careViewModel::clearGeofence,
-                            onPauseMonitoring = careViewModel::setMonitoringPaused,
                             onPermissionsChanged = careViewModel::initTargetDevice,
                             onOpenPairing = { showPairingFromSettings = true },
                             onBack = { showTargetSettingsScreen = false },
@@ -238,7 +238,7 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                             isLoading = uiState.isTargetLoading,
                             errorMessage = uiState.targetErrorMessage,
                             onRegenerateCode = careViewModel::regenerateTargetCode,
-                            onModeChange = careViewModel::setTargetModeLocally,
+                            canChangeRole = !isPaired,
                             onBackToRoles = {
                                 if (isPaired) {
                                     showPairingFromSettings = false
@@ -301,13 +301,10 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                         )
                     }
 
-                    // Caregivers only get access after the person on this phone approves.
-                    uiState.pendingPairRequests.firstOrNull()?.let { req ->
-                        PairRequestDialog(
-                            request = req,
-                            onApprove = { careViewModel.approvePairRequest(req) },
-                            onReject = { careViewModel.rejectPairRequest(req) }
-                        )
+                    // A caregiver is making this phone ring (to find it or get attention).
+                    val ringing by com.example.tools.RingAlarm.ringing.collectAsStateWithLifecycle()
+                    if (ringing) {
+                        com.example.ui.screens.RingingDialog(onStop = { com.example.tools.RingAlarm.stop() })
                     }
                     if (uiState.targetDevice?.isMonitoringActive != false && uiState.targetDeviceId.isNotBlank()) {
                         MonitoringActiveBadge()
@@ -397,6 +394,9 @@ fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.view
                             onDismissEditNameDialog = { careViewModel.showEditNameDialog(false) },
                             showSendReminderDialog = uiState.showSendReminderDialog,
                             onOpenSendReminderDialog = { careViewModel.showSendReminderDialog(true) },
+                            onRingDevice = careViewModel::ringDevice,
+                            onRequestDeviceLocation = careViewModel::requestDeviceLocation,
+                            onSaveDeviceSettings = careViewModel::saveDeviceSettings,
                             onStartLiveCall = { deviceId ->
                                 pendingCallDevice = deviceId
                                 callMicLauncher.launch(Manifest.permission.RECORD_AUDIO)

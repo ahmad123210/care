@@ -110,6 +110,8 @@ fun PatientInteractionScreen(
     onDismissReminderCard: () -> Unit = {},
     onToggleVoiceCommand: () -> Unit,
     onOpenSettings: () -> Unit,
+    onCheckIn: () -> Unit = {},
+    onShareLocation: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Quick Requests & Intercom, 1: WhatsApp Chat
@@ -390,6 +392,13 @@ fun PatientInteractionScreen(
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
+
+                CarePanelToolsRow(
+                    device = device,
+                    onCheckIn = onCheckIn,
+                    onShareLocation = onShareLocation,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
 
                 // High-Contrast Interactive Pictorial Grid for quick requests
                 Text(

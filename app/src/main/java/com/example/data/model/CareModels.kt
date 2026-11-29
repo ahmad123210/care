@@ -59,7 +59,9 @@ enum class QuickRequestType(
     MEDICINE(R.string.req_medicine, "💊", R.string.req_medicine_phrase),
     FAMILY(R.string.req_family, "📞", R.string.req_family_phrase),
     FOOD(R.string.req_food, "🍲", R.string.req_food_phrase),
-    COMFORT(R.string.req_comfort, "🌡️", R.string.req_comfort_phrase);
+    COMFORT(R.string.req_comfort, "🌡️", R.string.req_comfort_phrase),
+    PAIN(R.string.req_pain, "🤕", R.string.req_pain_phrase),
+    CALL_ME(R.string.req_call_me, "☎️", R.string.req_call_me_phrase);
 
     /** Title in the app language (also what is written to Firestore for the caregiver). */
     val title: String get() = str(titleRes)
@@ -208,7 +210,19 @@ data class CareDevice(
     val missedMedicineAlert: String? = null,
     val missedMedicineAt: Long = 0L,
     /** Latest readings from Health Connect (elder mode, only if the person allowed it). */
-    val health: HealthSnapshot? = null
+    val health: HealthSnapshot? = null,
+    /** A caregiver asked the phone to ring loudly (to find it, or to get attention). */
+    val ringRequestAt: Long = 0L,
+    val ringRequestedBy: String = "",
+    /** A caregiver asked for a fresh location fix. */
+    val locationRequestAt: Long = 0L,
+    /** Number the "Call my caregiver" button dials on the monitored phone (set by the caregiver). */
+    val emergencyPhone: String = "",
+    val emergencyName: String = "",
+    /** Location sharing, chosen by the caregiver (the monitored phone is not an admin). */
+    val shareLocation: Boolean = true,
+    /** Last time the person tapped "I'm OK". */
+    val lastCheckInAt: Long = 0L
 ) {
     /** A device that has not sent a heartbeat for 2 minutes is treated as offline. */
     fun isStale(now: Long = System.currentTimeMillis()): Boolean = now - lastHeartbeat > OFFLINE_AFTER_MS
@@ -254,7 +268,11 @@ data class CareDevice(
         "memberExpiry" to memberExpiry,
         "missedMedicineAlert" to missedMedicineAlert,
         "missedMedicineAt" to missedMedicineAt,
-        "health" to health?.toMap()
+        "health" to health?.toMap(),
+        "emergencyPhone" to emergencyPhone,
+        "emergencyName" to emergencyName,
+        "shareLocation" to shareLocation,
+        "lastCheckInAt" to lastCheckInAt
     )
 
     companion object {
@@ -314,14 +332,22 @@ data class CareDevice(
                     ?.mapNotNull { (k, v) -> if (k is String && v is Number) k to v.toLong() else null }
                     ?.toMap() ?: emptyMap(),
                 missedMedicineAlert = map["missedMedicineAlert"] as? String,
-                missedMedicineAt = (map["missedMedicineAt"] as? Number)?.toLong() ?: 0L
+                missedMedicineAt = (map["missedMedicineAt"] as? Number)?.toLong() ?: 0L,
+                ringRequestAt = (map["ringRequestAt"] as? Number)?.toLong() ?: 0L,
+                ringRequestedBy = map["ringRequestedBy"] as? String ?: "",
+                locationRequestAt = (map["locationRequestAt"] as? Number)?.toLong() ?: 0L,
+                emergencyPhone = map["emergencyPhone"] as? String ?: "",
+                emergencyName = map["emergencyName"] as? String ?: "",
+                shareLocation = map["shareLocation"] as? Boolean ?: true,
+                lastCheckInAt = (map["lastCheckInAt"] as? Number)?.toLong() ?: 0L
             )
         }
     }
 }
 
 /**
- * A caregiver's request to pair with a target device. The target must approve it.
+ * A caregiver's request to pair with a target device. The target phone approves it by
+ * itself when the code is the one it is showing.
  */
 data class PairRequest(
     val monitorUid: String = "",
