@@ -3,6 +3,8 @@ package com.example.ui.viewmodel
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppRole
@@ -41,8 +43,6 @@ data class CareUiState(
     val currentRole: AppRole? = null,
     val language: AppLanguage = AppLanguage.ARABIC,
     val session: UserSession = UserSession(),
-    val isAuthLoading: Boolean = false,
-    val authErrorMessage: String? = null,
 
     // Target Device State
     val targetDeviceId: String = "",
@@ -114,13 +114,15 @@ data class CareUiState(
  * Production CareViewModel with full session persistence, auto-login,
  * bidirectional WhatsApp chat sync, and live push-to-talk intercom.
  */
-class CareViewModel(application: Application) : AndroidViewModel(application) {
-
-    val userPrefs = UserPreferencesRepository(application)
-    private val authRepo = AuthRepository()
-    private val deviceRepo = DeviceRepository()
-    private val localRepo = CareLocalRepository(application)
-    private val audioManager = AudioMessageManager(application)
+@HiltViewModel
+class CareViewModel @Inject constructor(
+    application: Application,
+    val userPrefs: UserPreferencesRepository,
+    private val authRepo: AuthRepository,
+    private val deviceRepo: DeviceRepository,
+    private val localRepo: CareLocalRepository,
+    private val audioManager: AudioMessageManager
+) : AndroidViewModel(application) {
 
     private var speechHelper: SpeechRecognitionHelper? = null
 
@@ -314,92 +316,7 @@ class CareViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Caregiver Real Authentication (Email & Google) with Auto-Login ---
-
-    fun signIn(email: String, pass: String) {
-        if (email.isBlank() || pass.isBlank()) {
-            _uiState.value = _uiState.value.copy(authErrorMessage = str(R.string.enter_email_password))
-            return
-        }
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isAuthLoading = true, authErrorMessage = null)
-            val result = authRepo.signIn(email, pass)
-            result.onSuccess { session ->
-                userPrefs.saveAuthSession(session)
-                userPrefs.setRole(AppRole.MONITOR)
-                _uiState.value = _uiState.value.copy(
-                    isAuthLoading = false,
-                    authErrorMessage = null,
-                    session = session,
-                    currentRole = AppRole.MONITOR
-                )
-                startObservingMonitoredDevices(session.userId)
-            }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(
-                    isAuthLoading = false,
-                    authErrorMessage = err.localizedMessage ?: str(R.string.sign_in_failed)
-                )
-            }
-        }
-    }
-
-    fun signUp(email: String, pass: String, confirmPass: String) {
-        if (email.isBlank() || pass.isBlank()) {
-            _uiState.value = _uiState.value.copy(authErrorMessage = str(R.string.fill_all_fields))
-            return
-        }
-        if (pass != confirmPass) {
-            _uiState.value = _uiState.value.copy(authErrorMessage = str(R.string.passwords_mismatch))
-            return
-        }
-        if (pass.length < 6) {
-            _uiState.value = _uiState.value.copy(authErrorMessage = str(R.string.password_too_short))
-            return
-        }
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isAuthLoading = true, authErrorMessage = null)
-            val result = authRepo.signUp(email, pass)
-            result.onSuccess { session ->
-                userPrefs.saveAuthSession(session)
-                userPrefs.setRole(AppRole.MONITOR)
-                _uiState.value = _uiState.value.copy(
-                    isAuthLoading = false,
-                    authErrorMessage = null,
-                    session = session,
-                    currentRole = AppRole.MONITOR
-                )
-                startObservingMonitoredDevices(session.userId)
-            }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(
-                    isAuthLoading = false,
-                    authErrorMessage = err.localizedMessage ?: str(R.string.sign_up_failed)
-                )
-            }
-        }
-    }
-
-    fun signInWithGoogle(context: Context) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isAuthLoading = true, authErrorMessage = null)
-            val result = authRepo.signInWithGoogle(context)
-            result.onSuccess { session ->
-                userPrefs.saveAuthSession(session)
-                userPrefs.setRole(AppRole.MONITOR)
-                _uiState.value = _uiState.value.copy(
-                    isAuthLoading = false,
-                    authErrorMessage = null,
-                    session = session,
-                    currentRole = AppRole.MONITOR
-                )
-                startObservingMonitoredDevices(session.userId)
-            }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(
-                    isAuthLoading = false,
-                    authErrorMessage = err.localizedMessage ?: str(R.string.google_sign_in_failed)
-                )
-            }
-        }
-    }
+    // --- Caregiver session (sign-in itself lives in AuthViewModel) ---
 
     fun signOut() {
         authRepo.signOut()

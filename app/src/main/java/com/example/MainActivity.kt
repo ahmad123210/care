@@ -41,9 +41,11 @@ import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.CareViewModel
 import androidx.compose.ui.res.stringResource
 
+@dagger.hilt.android.AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
     private val careViewModel: CareViewModel by viewModels()
+    private val authViewModel: com.example.ui.viewmodel.AuthViewModel by viewModels()
 
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(com.example.i18n.AppLocale.wrap(newBase))
@@ -55,14 +57,14 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MyApplicationTheme {
-                CareAppRoot(careViewModel = careViewModel)
+                CareAppRoot(careViewModel = careViewModel, authViewModel = authViewModel)
             }
         }
     }
 }
 
 @Composable
-fun CareAppRoot(careViewModel: CareViewModel) {
+fun CareAppRoot(careViewModel: CareViewModel, authViewModel: com.example.ui.viewmodel.AuthViewModel) {
     val uiState by careViewModel.uiState.collectAsStateWithLifecycle()
     var showTargetSettingsScreen by remember { mutableStateOf(false) }
     var showPairingFromSettings by remember { mutableStateOf(false) }
@@ -298,12 +300,13 @@ fun CareAppRoot(careViewModel: CareViewModel) {
 
                     if (!uiState.session.isAuthenticated) {
                         val context = androidx.compose.ui.platform.LocalContext.current
+                        val authState by authViewModel.state.collectAsStateWithLifecycle()
                         AuthScreen(
-                            isLoading = uiState.isAuthLoading,
-                            errorMessage = uiState.authErrorMessage,
-                            onSignIn = careViewModel::signIn,
-                            onSignUp = careViewModel::signUp,
-                            onSignInWithGoogle = { careViewModel.signInWithGoogle(context) },
+                            isLoading = authState.isLoading,
+                            errorMessage = authState.errorMessage,
+                            onSignIn = authViewModel::signIn,
+                            onSignUp = authViewModel::signUp,
+                            onSignInWithGoogle = { authViewModel.signInWithGoogle(context) },
                             onBackToRoles = careViewModel::resetRole
                         )
                     } else {

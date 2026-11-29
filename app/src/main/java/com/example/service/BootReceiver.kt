@@ -1,5 +1,7 @@
 package com.example.service
 
+import com.example.di.appGraph
+
 import android.Manifest
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -13,8 +15,6 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.model.AppRole
-import com.example.data.preferences.UserPreferencesRepository
-import com.example.data.repository.DeviceRepository
 import com.example.notifications.NotificationChannels
 import com.example.reminders.MedicineAlarmScheduler
 import kotlinx.coroutines.CoroutineScope
@@ -32,7 +32,7 @@ import com.example.i18n.str
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-        val prefs = UserPreferencesRepository(context.applicationContext)
+        val prefs = context.appGraph().userPreferences()
         if (prefs.getStoredRole() != AppRole.TARGET || !prefs.hasMonitoringConsent()) return
         val deviceId = prefs.targetDeviceId.value
         if (deviceId.isBlank()) return
@@ -43,7 +43,7 @@ class BootReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val meds = withTimeoutOrNull(8_000L) { DeviceRepository().observeMedicines(deviceId).first() }
+                val meds = withTimeoutOrNull(8_000L) { context.appGraph().deviceRepository().observeMedicines(deviceId).first() }
                 if (meds != null) MedicineAlarmScheduler.scheduleAll(context, deviceId, meds)
             } finally {
                 pending.finish()
