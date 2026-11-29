@@ -34,6 +34,10 @@ android {
     buildConfigField("String", "FIREBASE_API_KEY", "\"${envValue("FIREBASE_API_KEY")}\"")
     buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${envValue("FIREBASE_PROJECT_ID")}\"")
     buildConfigField("String", "FIREBASE_APP_ID", "\"${envValue("FIREBASE_APP_ID")}\"")
+    // Optional TURN server for live audio when the phones cannot reach each other directly.
+    buildConfigField("String", "WEBRTC_TURN_URL", "\"${envValue("WEBRTC_TURN_URL")}\"")
+    buildConfigField("String", "WEBRTC_TURN_USER", "\"${envValue("WEBRTC_TURN_USER")}\"")
+    buildConfigField("String", "WEBRTC_TURN_PASSWORD", "\"${envValue("WEBRTC_TURN_PASSWORD")}\"")
   }
 
   signingConfigs {
@@ -95,6 +99,9 @@ secrets {
   ignoreList.add("FIREBASE_API_KEY")
   ignoreList.add("FIREBASE_PROJECT_ID")
   ignoreList.add("FIREBASE_APP_ID")
+  ignoreList.add("WEBRTC_TURN_URL")
+  ignoreList.add("WEBRTC_TURN_USER")
+  ignoreList.add("WEBRTC_TURN_PASSWORD")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -168,6 +175,7 @@ dependencies {
   implementation(libs.androidx.health.connect)
   implementation(libs.play.services.wearable)
   implementation(libs.kotlinx.coroutines.play.services)
+  implementation(libs.stream.webrtc)
   "ksp"(libs.hilt.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
 }

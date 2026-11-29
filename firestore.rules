@@ -139,6 +139,27 @@ service cloud.firestore {
         allow read: if canSee(deviceId);
         allow write: if isOwner(deviceId);
       }
+
+      // ----------------------------------------------------------- live audio
+      // WebRTC signaling. Active caregivers start calls; the target phone answers
+      // or declines; either side ends the call.
+      match /calls/{callId} {
+        allow read: if canSee(deviceId);
+        allow create: if isActiveMember(deviceId)
+          && request.resource.data.callerUid == uid()
+          && request.resource.data.status == 'ringing';
+        allow update: if (isTarget(deviceId) && onlyChanges(['answer', 'status', 'answeredAt', 'endedAt']))
+          || (isActiveMember(deviceId) && resource.data.callerUid == uid()
+              && onlyChanges(['status', 'endedAt']));
+        allow delete: if false;
+
+        match /candidates/{candidateId} {
+          allow read: if canSee(deviceId);
+          allow create: if canSee(deviceId)
+            && request.resource.data.from in ['caller', 'callee']
+            && (request.resource.data.from == 'callee') == isTarget(deviceId);
+        }
+      }
     }
 
     // ---------------------------------------------------------- pairing codes

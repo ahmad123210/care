@@ -180,6 +180,38 @@ describe("messages and medicines", () => {
   });
 });
 
+describe("live audio calls", () => {
+  const call = (db, id = "c1") => doc(db, `devices/${TARGET}/calls/${id}`);
+
+  test("only an active caregiver starts a call, as itself", async () => {
+    await assertSucceeds(setDoc(call(user(NURSE)), { callerUid: NURSE, status: "ringing", createdAt: NOW }));
+    await assertFails(setDoc(call(user(NURSE), "c2"), { callerUid: OWNER, status: "ringing" }));
+    await assertFails(setDoc(call(user(STRANGER), "c3"), { callerUid: STRANGER, status: "ringing" }));
+    await assertFails(setDoc(call(target(), "c4"), { callerUid: TARGET, status: "ringing" }));
+  });
+
+  test("the target answers; strangers cannot read or join", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(call(ctx.firestore()), { callerUid: NURSE, status: "ringing", createdAt: NOW });
+    });
+    await assertSucceeds(updateDoc(call(target()), { answer: { type: "answer", sdp: "x" }, status: "active" }));
+    await assertFails(getDoc(call(user(STRANGER))));
+    await assertFails(updateDoc(call(user(OWNER)), { status: "ended" }));
+    await assertSucceeds(updateDoc(call(user(NURSE)), { status: "ended" }));
+  });
+
+  test("each side adds only its own ICE candidates", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(call(ctx.firestore()), { callerUid: NURSE, status: "ringing", createdAt: NOW });
+    });
+    const cand = (db, id) => doc(db, `devices/${TARGET}/calls/c1/candidates/${id}`);
+    await assertSucceeds(setDoc(cand(user(NURSE), "a"), { from: "caller", candidate: "x" }));
+    await assertFails(setDoc(cand(user(NURSE), "b"), { from: "callee", candidate: "x" }));
+    await assertSucceeds(setDoc(cand(target(), "c"), { from: "callee", candidate: "x" }));
+    await assertFails(setDoc(cand(user(STRANGER), "d"), { from: "caller", candidate: "x" }));
+  });
+});
+
 describe("users", () => {
   test("FCM tokens are private to their user", async () => {
     await assertSucceeds(setDoc(doc(user(NURSE), `users/${NURSE}/tokens/t1`), { token: "t1" }));

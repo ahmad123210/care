@@ -480,4 +480,23 @@
     <string name="health_rationale_title">لماذا يقرأ التطبيق البيانات الصحية</string>
     <string name="health_rationale_body">عند تفعيل مشاركة البيانات الصحية في إعدادات هذا الهاتف، يقرأ التطبيق كل 15 دقيقة آخر قراءة لنبض القلب ونسبة الأكسجين وضغط الدم وعدد خطوات اليوم من Health Connect. تُرسل هذه القراءات فقط إلى الرعاة الذين وافقت عليهم، ليطمئنوا عليك إذا كانت إحدى القراءات خارج النطاق المعتاد. لا يكتب التطبيق أي بيانات صحية ولا يعدّلها. يمكنك إيقاف المشاركة في أي وقت من التطبيق أو إلغاء الإذن من Health Connect.</string>
     <string name="consent_item_health">❤️ القراءات الصحية من Health Connect، فقط إذا فعّلتها لاحقاً من الإعدادات</string>
+    <string name="call_incoming_title">طلب استماع مباشر</string>
+    <string name="call_incoming_body">يريد %1$s بدء مكالمة صوتية مباشرة</string>
+    <string name="call_answer">رد</string>
+    <string name="call_ringing">جارٍ الاتصال…</string>
+    <string name="call_connecting">جارٍ الاتصال بالجهاز…</string>
+    <string name="call_connected">استماع مباشر · %1$s</string>
+    <string name="call_ended">انتهت المكالمة</string>
+    <string name="call_no_answer">لا يوجد رد</string>
+    <string name="call_declined">تم رفض المكالمة</string>
+    <string name="call_failed">تعذر الاتصال</string>
+    <string name="call_no_permission">يلزم إذن الميكروفون للاستماع المباشر</string>
+    <string name="call_mute">كتم</string>
+    <string name="call_unmute">إلغاء الكتم</string>
+    <string name="call_hang_up">إنهاء</string>
+    <string name="call_live_title">مكالمة صوتية مباشرة جارية</string>
+    <string name="call_live_body">يستطيع أحد الرعاة سماع الميكروفون الآن. اضغط إنهاء لإيقافها.</string>
+    <string name="call_start">🎧 استماع مباشر</string>
+    <string name="call_auto_answer">الرد التلقائي على الاستماع المباشر</string>
+    <string name="call_auto_answer_desc">في وضع الطفل فقط. يظهر إشعار دائماً أثناء المكالمة.</string>
 </resources>

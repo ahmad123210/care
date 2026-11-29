@@ -96,6 +96,12 @@ class SensorMonitorManager(private val context: Context) : SensorEventListener {
             var windowPeakDb = 20
             var windowStart = System.currentTimeMillis()
             while (isActive) {
+                if (micPaused) {
+                    // A live call is using the microphone.
+                    releaseRecorder()
+                    delay(500L)
+                    continue
+                }
                 if (!isRecordingAudio || audioRecord == null) {
                     initAudioRecordSafely()
                     if (!isRecordingAudio) { delay(2_000L); continue }
@@ -267,6 +273,19 @@ class SensorMonitorManager(private val context: Context) : SensorEventListener {
             Log.e("CareMonitorSensor", "Failed to init AudioRecord", e)
             isRecordingAudio = false
         }
+    }
+
+    /** Set while a live call uses the microphone, so the level meter lets go of it. */
+    @Volatile var micPaused: Boolean = false
+
+    private fun releaseRecorder() {
+        if (audioRecord == null) return
+        try {
+            audioRecord?.stop()
+            audioRecord?.release()
+        } catch (_: Exception) {}
+        audioRecord = null
+        isRecordingAudio = false
     }
 
     fun stopMonitoring() {

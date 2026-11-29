@@ -77,6 +77,8 @@ fun TargetSettingsScreen(
     errorMessage: String?,
     onToggleLocationSharing: (Boolean) -> Unit,
     onToggleHealthSharing: (Boolean) -> Unit = {},
+    isLiveAutoAnswerEnabled: Boolean = false,
+    onToggleLiveAutoAnswer: (Boolean) -> Unit = {},
     onSetSoundThreshold: (Int) -> Unit,
     onSetQuietHours: (Int, Int) -> Unit,
     onSetHomeHere: (Int) -> Unit,
@@ -124,6 +126,22 @@ fun TargetSettingsScreen(
                 val paused = device?.isMonitoringActive == false
                 OutlinedButton(onClick = { onPauseMonitoring(!paused) }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (paused) stringResource(R.string.resume_monitoring) else stringResource(R.string.pause_monitoring))
+                }
+            }
+
+            if (device?.mode == CareMode.CHILD) {
+                SettingsCard(stringResource(R.string.call_start)) {
+                    var autoAnswer by remember { mutableStateOf(isLiveAutoAnswerEnabled) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.call_auto_answer), fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.call_auto_answer_desc), fontSize = 13.sp)
+                        }
+                        Switch(
+                            checked = autoAnswer,
+                            onCheckedChange = { autoAnswer = it; onToggleLiveAutoAnswer(it) }
+                        )
+                    }
                 }
             }
 

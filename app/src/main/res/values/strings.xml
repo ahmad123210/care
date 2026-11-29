@@ -480,4 +480,23 @@
     <string name="health_rationale_title">Why the app reads health data</string>
     <string name="health_rationale_body">When you turn on health sharing in this phone\'s settings, the app reads your latest heart rate, oxygen level, blood pressure and today\'s steps from Health Connect every 15 minutes. It sends them only to the caregivers you approved, so they can check on you if a reading is outside the usual range. The app never writes or changes your health data. You can turn sharing off at any time in the app or remove access in Health Connect.</string>
     <string name="consent_item_health">❤️ Health readings from Health Connect, only if you turn it on later in settings</string>
+    <string name="call_incoming_title">Live audio request</string>
+    <string name="call_incoming_body">%1$s wants to start a live audio call</string>
+    <string name="call_answer">Answer</string>
+    <string name="call_ringing">Calling…</string>
+    <string name="call_connecting">Connecting…</string>
+    <string name="call_connected">Live audio · %1$s</string>
+    <string name="call_ended">Call ended</string>
+    <string name="call_no_answer">No answer</string>
+    <string name="call_declined">The call was declined</string>
+    <string name="call_failed">The call could not connect</string>
+    <string name="call_no_permission">Microphone permission is needed for live audio</string>
+    <string name="call_mute">Mute</string>
+    <string name="call_unmute">Unmute</string>
+    <string name="call_hang_up">Hang up</string>
+    <string name="call_live_title">Live audio call in progress</string>
+    <string name="call_live_body">A caregiver can hear the microphone right now. Tap Hang up to end it.</string>
+    <string name="call_start">🎧 Live audio</string>
+    <string name="call_auto_answer">Answer live audio automatically</string>
+    <string name="call_auto_answer_desc">Child mode only. A notification always shows while a call is live.</string>
 </resources>

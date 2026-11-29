@@ -133,6 +133,13 @@ class UserPreferencesRepository(context: Context) {
     }
 
     /** Whether the target phone shares its location with caregivers. */
+    /** Child mode: caregivers can listen live without someone answering. Off by default. */
+    fun isLiveAutoAnswerEnabled(): Boolean = prefs.getBoolean(KEY_LIVE_AUTO_ANSWER, false)
+
+    fun setLiveAutoAnswerEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LIVE_AUTO_ANSWER, enabled).apply()
+    }
+
     /** Off until the person on the target phone turns it on and grants Health Connect access. */
     fun isHealthSharingEnabled(): Boolean = prefs.getBoolean(KEY_SHARE_HEALTH, false)
 
@@ -213,6 +220,7 @@ class UserPreferencesRepository(context: Context) {
         private const val KEY_MONITORING_CONSENT = "key_monitoring_consent"
         private const val KEY_SHARE_LOCATION = "key_share_location"
         private const val KEY_SHARE_HEALTH = "key_share_health"
+        private const val KEY_LIVE_AUTO_ANSWER = "key_live_auto_answer"
         private const val KEY_CAREGIVER_ID = "key_caregiver_id"
         private const val KEY_PAIRED_DEVICE_IDS = "key_paired_device_ids"
         private const val KEY_TARGET_IS_PAIRED = "key_target_is_paired"
