@@ -31,6 +31,8 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.security.SecureRandom
 import java.util.Locale
+import com.example.i18n.str
+import com.example.R
 
 /**
  * Cloud Firestore device repository.
@@ -101,8 +103,8 @@ class DeviceRepository {
      * [deviceId] must be the target's own Firebase Auth uid.
      */
     suspend fun registerTargetDevice(deviceId: String, initialMode: CareMode): Result<CareDevice> = withContext(Dispatchers.IO) {
-        val db = firestore ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
-        if (deviceId.isBlank()) return@withContext Result.failure(Exception("هوية الجهاز غير متوفرة"))
+        val db = firestore ?: return@withContext Result.failure(Exception(str(R.string.firebase_not_ready)))
+        if (deviceId.isBlank()) return@withContext Result.failure(Exception(str(R.string.no_device_identity)))
 
         val random = SecureRandom()
         val expiresAt = System.currentTimeMillis() + PAIRING_CODE_TTL_MS
@@ -135,7 +137,7 @@ class DeviceRepository {
                     Log.w(TAG, "Pairing code collision or error, retrying: ${e.message}")
                 }
             }
-            if (code.isBlank()) return@withContext Result.failure(Exception("تعذر إنشاء رمز اقتران، حاول مرة أخرى"))
+            if (code.isBlank()) return@withContext Result.failure(Exception(str(R.string.pair_code_create_failed)))
 
             // Only target-owned fields are written; caregivers are never overwritten.
             val fields = mutableMapOf<String, Any>(
@@ -148,12 +150,12 @@ class DeviceRepository {
                 "isMonitoringActive" to true
             )
             if (existing == null) {
-                fields["name"] = "جهاز الهدف"
+                fields["name"] = str(R.string.target_device_default_name)
                 fields["pairedMonitorIds"] = emptyList<String>()
             }
             ref.set(fields, SetOptions.merge()).await()
 
-            val device = (existing ?: CareDevice(deviceId = deviceId, name = "جهاز الهدف")).copy(
+            val device = (existing ?: CareDevice(deviceId = deviceId, name = str(R.string.target_device_default_name))).copy(
                 mode = initialMode,
                 pairingCode = code,
                 pairingCodeExpiresAt = expiresAt,
@@ -166,7 +168,7 @@ class DeviceRepository {
             Result.success(device)
         } catch (e: Exception) {
             Log.e(TAG, "registerTargetDevice failed", e)
-            Result.failure(Exception("فشل تسجيل الجهاز في السحابة: ${e.localizedMessage}", e))
+            Result.failure(Exception(str(R.string.register_failed_reason, e.localizedMessage.orEmpty()), e))
         }
     }
 
@@ -196,7 +198,7 @@ class DeviceRepository {
 
     /** Target approves a caregiver: adds it to pairedMonitorIds and retires the code. */
     suspend fun approvePairRequest(deviceId: String, request: PairRequest): Result<Unit> = withContext(Dispatchers.IO) {
-        val db = firestore ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+        val db = firestore ?: return@withContext Result.failure(Exception(str(R.string.firebase_not_ready)))
         try {
             val ref = db.collection(COLLECTION_DEVICES).document(deviceId)
             val snap = ref.get().await()
@@ -218,7 +220,7 @@ class DeviceRepository {
                 CareLogEntry(
                     deviceId = deviceId,
                     eventType = "PAIRING",
-                    title = "تمت الموافقة على راعٍ جديد",
+                    title = str(R.string.log_caregiver_approved),
                     details = request.email
                 )
             )
@@ -249,20 +251,20 @@ class DeviceRepository {
         inputCode: String,
         customName: String
     ): Result<String> = withContext(Dispatchers.IO) {
-        val db = firestore ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+        val db = firestore ?: return@withContext Result.failure(Exception(str(R.string.firebase_not_ready)))
         val cleanCode = NumberUtils.normalizeDigits(inputCode.trim())
         if (cleanCode.length != 6) {
-            return@withContext Result.failure(Exception("يجب أن يتكون رمز الاقتران من 6 أرقام"))
+            return@withContext Result.failure(Exception(str(R.string.code_must_be_6)))
         }
         try {
             val codeDoc = db.collection(COLLECTION_CODES).document(cleanCode).get().await()
             val targetId = codeDoc.getString("deviceId")
             val expiresAt = codeDoc.getLong("expiresAt") ?: 0L
             if (!codeDoc.exists() || targetId.isNullOrBlank()) {
-                return@withContext Result.failure(Exception("رمز الاقتران غير صحيح. تأكد من الرمز الظاهر على هاتف الطفل أو المريض."))
+                return@withContext Result.failure(Exception(str(R.string.pair_code_invalid)))
             }
             if (expiresAt < System.currentTimeMillis()) {
-                return@withContext Result.failure(Exception("انتهت صلاحية الرمز. اطلب رمزاً جديداً من هاتف الطفل أو المريض."))
+                return@withContext Result.failure(Exception(str(R.string.pair_code_expired)))
             }
             val email = try { FirebaseAuth.getInstance().currentUser?.email } catch (_: Exception) { null } ?: ""
             val request = PairRequest(
@@ -278,7 +280,7 @@ class DeviceRepository {
             Result.success(targetId)
         } catch (e: Exception) {
             Log.e(TAG, "pairWithCode failed", e)
-            Result.failure(Exception("تعذر إرسال طلب الاقتران: ${e.localizedMessage}", e))
+            Result.failure(Exception(str(R.string.pair_request_failed, e.localizedMessage.orEmpty()), e))
         }
     }
 
@@ -307,8 +309,8 @@ class DeviceRepository {
     }
 
     suspend fun sendMessage(message: CareMessage): Result<Unit> = withContext(Dispatchers.IO) {
-        val col = sub(message.deviceId, SUB_MESSAGES) ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
-        val uid = currentUid ?: return@withContext Result.failure(Exception("غير مسجل الدخول"))
+        val col = sub(message.deviceId, SUB_MESSAGES) ?: return@withContext Result.failure(Exception(str(R.string.firebase_not_ready)))
+        val uid = currentUid ?: return@withContext Result.failure(Exception(str(R.string.not_signed_in)))
         val id = message.id.ifBlank { col.document().id }
 
         // Firestore documents are limited to 1 MB, so media goes to Storage.
@@ -412,7 +414,7 @@ class DeviceRepository {
     }
 
     suspend fun publishLogEntry(log: CareLogEntry): Result<Unit> = withContext(Dispatchers.IO) {
-        val col = sub(log.deviceId, SUB_LOGS) ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+        val col = sub(log.deviceId, SUB_LOGS) ?: return@withContext Result.failure(Exception(str(R.string.firebase_not_ready)))
         val entry = log.copy(id = log.id.ifBlank { col.document().id })
         val currentList = sharedLogsRegistry.value[entry.deviceId]?.toMutableList() ?: mutableListOf()
         if (currentList.none { it.id == entry.id }) {
@@ -440,7 +442,7 @@ class DeviceRepository {
                 CareLogEntry(
                     deviceId = deviceId,
                     eventType = "REQUEST",
-                    title = "طلب مساعدة: ${request.title}",
+                    title = str(R.string.help_request, request.title),
                     details = request.details
                 )
             )
@@ -463,7 +465,7 @@ class DeviceRepository {
     }
 
     suspend fun notifyCompletion(deviceId: String, taskTitle: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val alert = "تم الإنجاز: $taskTitle"
+        val alert = str(R.string.task_done, taskTitle)
         cacheDevice(deviceId) { it.copy(latestCompletionAlert = alert) }
         try {
             deviceDoc(deviceId)?.update("latestCompletionAlert", alert)?.await()
@@ -471,7 +473,7 @@ class DeviceRepository {
                 CareLogEntry(
                     deviceId = deviceId,
                     eventType = "MEDICINE",
-                    title = "تم تأكيد الإنجاز",
+                    title = str(R.string.log_task_confirmed),
                     details = taskTitle
                 )
             )
@@ -605,10 +607,10 @@ class DeviceRepository {
     /** Target uploads an approved photo and publishes its URL. */
     suspend fun uploadSnapshot(deviceId: String, base64Jpeg: String): Result<Unit> = withContext(Dispatchers.IO) {
         val url = uploadMedia(deviceId, "snapshot_${System.currentTimeMillis()}.jpg", base64Jpeg, "image/jpeg")
-            ?: return@withContext Result.failure(Exception("تعذر رفع الصورة"))
+            ?: return@withContext Result.failure(Exception(str(R.string.photo_upload_failed)))
         try {
             deviceDoc(deviceId)?.update("latestSnapshotUrl", url)?.await()
-            publishLogEntry(CareLogEntry(deviceId = deviceId, eventType = "SNAPSHOT", title = "صورة بطلب الراعي", details = "وافق صاحب الهاتف على التقاطها"))
+            publishLogEntry(CareLogEntry(deviceId = deviceId, eventType = "SNAPSHOT", title = str(R.string.log_snapshot), details = str(R.string.log_snapshot_details)))
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -623,8 +625,8 @@ class DeviceRepository {
                 CareLogEntry(
                     deviceId = deviceId,
                     eventType = "SETTINGS",
-                    title = "تحديث اسم الرعاية",
-                    details = "تم تحديد الاسم إلى: $newName"
+                    title = str(R.string.log_name_updated),
+                    details = str(R.string.log_name_set_to, newName)
                 )
             )
             Result.success(Unit)
@@ -642,7 +644,7 @@ class DeviceRepository {
                 CareLogEntry(
                     deviceId = deviceId,
                     eventType = "REMINDER",
-                    title = "إرسال بطاقة تذكير: ${card.title}",
+                    title = str(R.string.log_reminder_sent, card.title),
                     details = card.message
                 )
             )
@@ -680,7 +682,7 @@ class DeviceRepository {
         m.remove(deviceId)
         sharedDeviceRegistry.value = m
         try {
-            val ref = deviceDoc(deviceId) ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+            val ref = deviceDoc(deviceId) ?: return@withContext Result.failure(Exception(str(R.string.firebase_not_ready)))
             val snap = ref.get().await()
             val dev = CareDevice.fromMap(deviceId, snap.data ?: emptyMap())
             val updates = mutableMapOf<String, Any>(
@@ -724,7 +726,7 @@ class DeviceRepository {
      */
     suspend fun saveTeamMember(deviceId: String, member: CaregiverMember): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val ref = deviceDoc(deviceId) ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+            val ref = deviceDoc(deviceId) ?: return@withContext Result.failure(Exception(str(R.string.firebase_not_ready)))
             ref.collection(SUB_TEAM).document(member.userId).set(member.toMap()).await()
             ref.update("memberExpiry.${member.userId}", member.expiresAt).await()
             Result.success(Unit)
@@ -737,7 +739,7 @@ class DeviceRepository {
     /** Owner removes a caregiver's role and access. */
     suspend fun removeTeamMember(deviceId: String, memberUid: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val ref = deviceDoc(deviceId) ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+            val ref = deviceDoc(deviceId) ?: return@withContext Result.failure(Exception(str(R.string.firebase_not_ready)))
             ref.collection(SUB_TEAM).document(memberUid).delete().await()
             ref.update(
                 mapOf(
@@ -803,7 +805,7 @@ class DeviceRepository {
     }
 
     suspend fun saveMedicine(medicine: MedicineSchedule): Result<MedicineSchedule> = withContext(Dispatchers.IO) {
-        val col = sub(medicine.deviceId, SUB_MEDICINES) ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+        val col = sub(medicine.deviceId, SUB_MEDICINES) ?: return@withContext Result.failure(Exception(str(R.string.firebase_not_ready)))
         val med = medicine.copy(id = medicine.id.ifBlank { col.document().id })
         try {
             col.document(med.id).set(med.toMap()).await()
@@ -838,13 +840,13 @@ class DeviceRepository {
 
     /** Target reports a dose that was not confirmed in time (caregivers get a push). */
     suspend fun reportMissedMedicine(deviceId: String, medicine: MedicineSchedule): Result<Unit> = withContext(Dispatchers.IO) {
-        val text = "لم يُؤكَّد تناول دواء ${medicine.name} (${medicine.formattedTime})"
+        val text = str(R.string.medicine_not_confirmed, medicine.name, medicine.formattedTime)
         try {
             deviceDoc(deviceId)?.update(
                 mapOf("missedMedicineAlert" to text, "missedMedicineAt" to System.currentTimeMillis())
             )?.await()
             publishLogEntry(
-                CareLogEntry(deviceId = deviceId, eventType = "MEDICINE_MISSED", title = "دواء لم يُؤخذ", details = text)
+                CareLogEntry(deviceId = deviceId, eventType = "MEDICINE_MISSED", title = str(R.string.log_medicine_missed), details = text)
             )
             Result.success(Unit)
         } catch (e: Exception) {
@@ -856,11 +858,11 @@ class DeviceRepository {
 
     /** Stores this phone's FCM token so Cloud Functions can notify the user. */
     suspend fun saveMessagingToken(userId: String, token: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val db = firestore ?: return@withContext Result.failure(Exception("Firebase غير مهيأ"))
+        val db = firestore ?: return@withContext Result.failure(Exception(str(R.string.firebase_not_ready)))
         if (userId.isBlank() || token.isBlank()) return@withContext Result.failure(Exception("missing user or token"))
         try {
             db.collection("users").document(userId).collection("tokens").document(token)
-                .set(mapOf("token" to token, "platform" to "android", "updatedAt" to System.currentTimeMillis()))
+                .set(mapOf("token" to token, "platform" to "android", "lang" to com.example.i18n.AppLocale.locale().language, "updatedAt" to System.currentTimeMillis()))
                 .await()
             Result.success(Unit)
         } catch (e: Exception) {

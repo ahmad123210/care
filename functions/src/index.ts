@@ -17,6 +17,7 @@ import { getFirestore } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
 import { onDocumentCreated, onDocumentUpdated } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
+import { Lang, Text, langOf, text } from "./messages";
 import { logger } from "firebase-functions";
 
 initializeApp();
@@ -54,9 +55,12 @@ function inQuietHours(d: Device, hour: number): boolean {
   return s < e ? hour >= s && hour < e : hour >= s || hour < e;
 }
 
-function displayName(d: Device): string {
-  return d.patientDisplayName || d.name || "جهاز الرعاية";
+function displayName(d: Device, lang: Lang): string {
+  return d.patientDisplayName || d.name || text("careDevice", lang).title;
 }
+
+/** Builds the notification for one language. */
+type Compose = (lang: Lang) => Text;
 
 /** Caregivers whose access has not expired. */
 function activeMonitors(d: Device): string[] {
@@ -71,8 +75,7 @@ function activeMonitors(d: Device): string[] {
 async function notify(
   deviceId: string,
   d: Device,
-  title: string,
-  body: string,
+  compose: Compose,
   urgent: boolean,
 ): Promise<void> {
   const uids = activeMonitors(d);
@@ -81,29 +84,38 @@ async function notify(
   const tokenDocs = (
     await Promise.all(uids.map((uid) => db.collection(`users/${uid}/tokens`).get()))
   ).flatMap((snap) => snap.docs);
-  const tokens = tokenDocs.map((doc) => doc.id);
-  if (tokens.length === 0) return;
+  if (tokenDocs.length === 0) return;
 
-  const res = await getMessaging().sendEachForMulticast({
-    tokens,
-    data: { title, body, deviceId, priority: urgent ? "urgent" : "normal" },
-    android: { priority: "high", ttl: urgent ? 0 : 3600 * 1000 },
-  });
+  // One multicast per language, so each caregiver reads the alert in their app language.
+  const byLang = new Map<Lang, typeof tokenDocs>();
+  for (const doc of tokenDocs) {
+    const lang = langOf(doc.get("lang"));
+    byLang.set(lang, [...(byLang.get(lang) ?? []), doc]);
+  }
 
-  // Drop tokens that are no longer valid.
-  await Promise.all(
-    res.responses.map((r, i) => {
-      const code = r.error?.code ?? "";
-      if (
-        code === "messaging/registration-token-not-registered" ||
-        code === "messaging/invalid-registration-token"
-      ) {
-        return tokenDocs[i].ref.delete();
-      }
-      return Promise.resolve();
-    }),
-  );
-  logger.info("notified", { deviceId, title, sent: res.successCount, failed: res.failureCount });
+  for (const [lang, docs] of byLang) {
+    const { title, body } = compose(lang);
+    const res = await getMessaging().sendEachForMulticast({
+      tokens: docs.map((doc) => doc.id),
+      data: { title, body, deviceId, priority: urgent ? "urgent" : "normal" },
+      android: { priority: "high", ttl: urgent ? 0 : 3600 * 1000 },
+    });
+
+    // Drop tokens that are no longer valid.
+    await Promise.all(
+      res.responses.map((r, i) => {
+        const code = r.error?.code ?? "";
+        if (
+          code === "messaging/registration-token-not-registered" ||
+          code === "messaging/invalid-registration-token"
+        ) {
+          return docs[i].ref.delete();
+        }
+        return Promise.resolve();
+      }),
+    );
+    logger.info("notified", { deviceId, lang, title, sent: res.successCount, failed: res.failureCount });
+  }
 }
 
 export const onDeviceUpdated = onDocumentUpdated("devices/{deviceId}", async (event) => {
@@ -111,26 +123,34 @@ export const onDeviceUpdated = onDocumentUpdated("devices/{deviceId}", async (ev
   const after = event.data?.after.data() as Device | undefined;
   if (!before || !after) return;
   const id = event.params.deviceId;
-  const name = displayName(after);
+  const name = (lang: Lang) => displayName(after, lang);
 
   if (after.isFallDetected && !before.isFallDetected) {
-    await notify(id, after, "🚨 رصد سقوط", `رصد سقوط مفاجئ لدى ${name}`, true);
+    await notify(id, after, (l) => text("fall", l, name(l)), true);
   }
 
   const req = after.activeRequest;
   if (req && req.timestamp && req.timestamp !== before.activeRequest?.timestamp) {
     const urgent = req.type === "SOS";
-    await notify(id, after, `${req.emoji ?? "✋"} ${req.title ?? "طلب جديد"}`, `طلب من ${name}`, urgent);
+    await notify(
+      id,
+      after,
+      (l) => ({
+        title: `${req.emoji ?? "✋"} ${req.title ?? text("newRequest", l).title}`,
+        body: text("request", l, name(l)).body,
+      }),
+      urgent,
+    );
   }
 
   if (after.missedMedicineAt && after.missedMedicineAt !== before.missedMedicineAt && after.missedMedicineAlert) {
-    await notify(id, after, "💊 دواء لم يُؤخذ", `${name}: ${after.missedMedicineAlert}`, true);
+    await notify(id, after, (l) => text("missedMedicine", l, name(l), after.missedMedicineAlert ?? ""), true);
   }
 
   const lowNow = (after.batteryLevel ?? 100) < LOW_BATTERY_PCT && !after.isCharging;
   const lowBefore = (before.batteryLevel ?? 100) < LOW_BATTERY_PCT && !before.isCharging;
   if (lowNow && !lowBefore) {
-    await notify(id, after, "🔋 بطارية منخفضة", `بطارية جهاز ${name} ${after.batteryLevel}%`, false);
+    await notify(id, after, (l) => text("lowBattery", l, name(l), String(after.batteryLevel)), false);
   }
 
   // Crying: at most one push every 5 minutes, and none during quiet hours.
@@ -139,16 +159,16 @@ export const onDeviceUpdated = onDocumentUpdated("devices/{deviceId}", async (ev
     const now = Date.now();
     if (now - (after.lastCryNotifiedAt ?? 0) > 5 * 60 * 1000 && !inQuietHours(after, new Date().getHours())) {
       await event.data?.after.ref.update({ lastCryNotifiedAt: now });
-      await notify(id, after, "👶 بكاء", `رُصد بكاء لدى ${name}`, false);
+      await notify(id, after, (l) => text("crying", l, name(l)), false);
     }
   }
 
   if (after.isOutsideGeofence && !before.isOutsideGeofence) {
-    await notify(id, after, "📍 خارج المنطقة الآمنة", `${name} خرج من نطاق المنزل`, true);
+    await notify(id, after, (l) => text("leftZone", l, name(l)), true);
   }
 
   if (after.isOnline && before.isOnline === false) {
-    await notify(id, after, "✅ عاد الاتصال", `جهاز ${name} متصل مجدداً`, false);
+    await notify(id, after, (l) => text("backOnline", l, name(l)), false);
   }
 });
 
@@ -158,8 +178,16 @@ export const onPatientMessage = onDocumentCreated("devices/{deviceId}/messages/{
   const deviceSnap = await db.doc(`devices/${event.params.deviceId}`).get();
   const d = deviceSnap.data() as Device | undefined;
   if (!d) return;
-  const body = msg.audioBase64 || msg.audioUrl ? "🎤 رسالة صوتية" : String(msg.text ?? "").slice(0, 120);
-  await notify(event.params.deviceId, d, `رسالة من ${displayName(d)}`, body, false);
+  const isVoice = Boolean(msg.audioBase64 || msg.audioUrl);
+  await notify(
+    event.params.deviceId,
+    d,
+    (l) => {
+      const body = isVoice ? text("voiceMessage", l).body : String(msg.text ?? "").slice(0, 120);
+      return text("message", l, displayName(d, l), body);
+    },
+    false,
+  );
 });
 
 /** Marks devices offline when they stop sending heartbeats, and alerts caregivers once. */
@@ -174,7 +202,7 @@ export const detectOfflineDevices = onSchedule("every 5 minutes", async () => {
     const d = doc.data() as Device;
     await doc.ref.update({ isOnline: false });
     if (d.isMonitoringActive !== false) {
-      await notify(doc.id, d, "📴 انقطع الاتصال", `لم يصل أي تحديث من جهاز ${displayName(d)} منذ عدة دقائق`, true);
+      await notify(doc.id, d, (l) => text("offline", l, displayName(d, l)), true);
     }
   }
 });

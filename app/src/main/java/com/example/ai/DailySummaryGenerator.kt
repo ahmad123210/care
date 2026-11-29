@@ -1,6 +1,9 @@
 package com.example.ai
 
+import com.example.R
 import com.example.data.model.CareDevice
+import com.example.i18n.AppLocale
+import com.example.i18n.str
 import com.example.data.model.CareLogEntry
 import com.example.data.model.MedicineSchedule
 import com.google.firebase.Firebase
@@ -11,7 +14,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Writes a short Arabic daily report for the caregiver with Gemini (Firebase AI Logic).
+ * Writes a short daily report in the app language for the caregiver with Gemini (Firebase AI Logic).
  * Only event titles, times and medicine status are sent; no audio, photos or location.
  */
 object DailySummaryGenerator {
@@ -25,7 +28,7 @@ object DailySummaryGenerator {
         }.timeInMillis
         val today = logs.filter { it.timestamp >= dayStart }.sortedBy { it.timestamp }
         if (today.isEmpty() && medicines.isEmpty()) {
-            return Result.success("لا توجد أحداث مسجلة اليوم بعد.")
+            return Result.success(str(R.string.summary_no_events))
         }
 
         val time = SimpleDateFormat("HH:mm", Locale.US)
@@ -33,29 +36,33 @@ object DailySummaryGenerator {
             "${time.format(Date(it.timestamp))} [${it.eventType}] ${it.title} ${it.details}".trim()
         }
         val meds = medicines.joinToString("\n") {
-            "${it.formattedTime} ${it.name} ${it.dosage}: ${if (it.isTakenToday) "تم" else "لم يُؤكَّد"}"
+            "${it.formattedTime} ${it.name} ${it.dosage}: ${if (it.isTakenToday) "taken" else "not confirmed"}"
         }
-        val who = if (device.mode == com.example.data.model.CareMode.CHILD) "طفل" else "مريض أو كبير سن"
+        val who = if (device.mode == com.example.data.model.CareMode.CHILD) "a child" else "a patient or older person"
+        val language = if (AppLocale.isArabic) "Arabic" else "English"
+        val attentionLine = str(R.string.summary_attention_line)
 
+        // The instructions are in English; the answer is written in the app language.
         val prompt = """
-            أنت مساعد رعاية. اكتب ملخصاً يومياً قصيراً بالعربية لراعٍ يتابع $who اسمه "${device.effectiveDisplayName}".
-            اعتمد فقط على السجل أدناه ولا تخترع معلومات ولا تقدم تشخيصاً طبياً.
-            الصيغة: 3 إلى 6 نقاط قصيرة، ثم سطر "يحتاج انتباهك:" إن وُجد ما يستدعي المتابعة (سقوط، نداء عاجل، دواء لم يُؤخذ، بكاء متكرر، انقطاع).
-            قدّر فترات الهدوء الطويلة (مثل النوم) من غياب الأحداث بحذر واذكر أنها تقديرية.
+            You are a care assistant. Write a short daily summary in $language for a caregiver who looks after $who named "${device.effectiveDisplayName}".
+            Use only the log below. Do not invent information and do not give a medical diagnosis.
+            Format: 3 to 6 short bullet points, then a line starting with "$attentionLine" if anything needs follow-up (fall, SOS call, missed medicine, repeated crying, lost connection).
+            Estimate long quiet periods (such as sleep) from the absence of events carefully, and say that they are estimates.
+            The log may be written in Arabic or English.
 
-            سجل اليوم:
+            Today's log:
             $events
 
-            الأدوية:
-            ${meds.ifBlank { "لا يوجد" }}
+            Medicines:
+            ${meds.ifBlank { "none" }}
         """.trimIndent()
 
         return try {
             val model = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(MODEL)
             val text = model.generateContent(prompt).text?.trim()
-            if (text.isNullOrBlank()) Result.failure(Exception("لم يُرجع النموذج نصاً")) else Result.success(text)
+            if (text.isNullOrBlank()) Result.failure(Exception(str(R.string.summary_empty))) else Result.success(text)
         } catch (e: Exception) {
-            Result.failure(Exception("تعذر إنشاء الملخص: ${e.localizedMessage}", e))
+            Result.failure(Exception(str(R.string.summary_failed_reason, e.localizedMessage.orEmpty()), e))
         }
     }
 }

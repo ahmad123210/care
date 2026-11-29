@@ -95,7 +95,7 @@ fun RoleSelectionScreen(
                     FilterChip(
                         selected = currentLanguage == AppLanguage.ARABIC,
                         onClick = { onLanguageChange(AppLanguage.ARABIC) },
-                        label = { Text("العربية") },
+                        label = { Text(stringResource(R.string.lang_ar)) },
                         modifier = Modifier.testTag("lang_arabic_chip")
                     )
                     FilterChip(

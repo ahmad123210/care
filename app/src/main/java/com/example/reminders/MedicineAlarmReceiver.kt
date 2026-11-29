@@ -16,6 +16,7 @@ import com.example.notifications.NotificationChannels
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import com.example.i18n.str
 
 /** Handles medicine reminder, follow-up check, and "taken" actions on the target phone. */
 class MedicineAlarmReceiver : BroadcastReceiver() {
@@ -42,7 +43,7 @@ class MedicineAlarmReceiver : BroadcastReceiver() {
                     }
                     MedicineAlarmScheduler.ACTION_TAKEN -> {
                         repo.markMedicineTaken(med.deviceId, med.id)
-                        repo.notifyCompletion(med.deviceId, "تناول دواء ${med.name}")
+                        repo.notifyCompletion(med.deviceId, str(R.string.took_medicine, med.name))
                         NotificationManagerCompat.from(context).cancel(notificationId(med.id))
                     }
                 }
@@ -66,23 +67,23 @@ class MedicineAlarmReceiver : BroadcastReceiver() {
             context, 0, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val text = "الجرعة: ${med.dosage.ifBlank { "حسب الوصفة" }} • ${med.formattedTime}"
+        val text = str(R.string.dose_and_time, med.dosage.ifBlank { str(R.string.as_prescribed) }, med.formattedTime)
         val n = NotificationCompat.Builder(context, NotificationChannels.MEDICINE)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("💊 موعد دواء ${med.name}")
+            .setContentTitle(str(R.string.medicine_time_notif, med.name))
             .setContentText(text)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setContentIntent(openPi)
             .setAutoCancel(true)
-            .addAction(0, "تم تناول الدواء", takenPi)
+            .addAction(0, str(R.string.medicine_taken_action), takenPi)
             .build()
         try {
             NotificationManagerCompat.from(context).notify(notificationId(med.id), n)
         } catch (_: SecurityException) {}
 
         if (med.isAutoSpeech) {
-            SpokenReminder.speak(context.applicationContext, "حان موعد دواء ${med.name}. ${med.dosage}")
+            SpokenReminder.speak(context.applicationContext, str(R.string.medicine_spoken, med.name, med.dosage))
         }
     }
 

@@ -11,6 +11,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
+import com.example.i18n.str
+import com.example.R
 
 /**
  * Handles Audio Recording for voice messages, Media Player playback,
@@ -36,7 +38,7 @@ class AudioMessageManager(private val context: Context) : TextToSpeech.OnInitLis
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val arLocale = Locale("ar")
+            val arLocale = com.example.i18n.AppLocale.locale()
             val result = tts?.setLanguage(arLocale)
             if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
                 tts?.setLanguage(Locale.getDefault())
@@ -96,7 +98,7 @@ class AudioMessageManager(private val context: Context) : TextToSpeech.OnInitLis
      */
     fun stopVoiceRecording(): Result<Pair<String, Int>> {
         if (!isRecording || mediaRecorder == null || currentRecordingFile == null) {
-            return Result.failure(Exception("لا يوجد تسجيل نشط"))
+            return Result.failure(Exception(str(R.string.no_active_recording)))
         }
 
         return try {

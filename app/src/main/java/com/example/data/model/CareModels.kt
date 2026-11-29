@@ -1,6 +1,9 @@
 package com.example.data.model
 
 import java.util.Locale
+import com.example.i18n.str
+import com.example.R
+import androidx.annotation.StringRes
 
 /**
  * Operating mode for the care receiver device.
@@ -21,12 +24,14 @@ enum class AppRole {
 /**
  * Multi-caregiver delegated role.
  */
-enum class CaregiverRole(val labelAr: String) {
-    OWNER("الراعي الأساسي"),
-    NURSE("ممرضة / مساعد رعاية"),
-    NANNY("مربية أطفال"),
-    DOCTOR("طبيب معالج"),
-    VISITOR("زائر مؤقت")
+enum class CaregiverRole(@StringRes val labelRes: Int) {
+    OWNER(R.string.role_owner),
+    NURSE(R.string.role_nurse),
+    NANNY(R.string.role_nanny),
+    DOCTOR(R.string.role_doctor),
+    VISITOR(R.string.role_visitor);
+
+    val label: String get() = str(labelRes)
 }
 
 /**
@@ -40,18 +45,48 @@ enum class AppLanguage(val code: String, val displayName: String) {
 /**
  * Standard quick accessibility request cards for patients/elders.
  */
-enum class QuickRequestType(val titleAr: String, val iconEmoji: String, val spokenPhraseAr: String) {
-    WATER("مياه للشرب", "💧", "أحتاج إلى مياه للشرب من فضلك"),
-    BATHROOM("دورة المياه", "🚻", "أحتاج مساعدة للذهاب لدورة المياه"),
-    SOS("نداء عاجل", "🚨", "نداء عاجل! أحتاج لمساعدتك فوراً"),
-    SIT_UP("مساعدة للجلوس", "🪑", "أريد المساعدة للجلوس"),
-    LIE_DOWN("الاستلقاء", "🛏️", "أريد الاستلقاء للراحة"),
-    TV("تشغيل التلفاز", "📺", "من فضلك أريد تشغيل التلفاز"),
-    MEDICINE("طلب الدواء / ألم", "💊", "حان وقت الدواء أو أشعر بألم"),
-    FAMILY("مراسلة العائلة", "📞", "أريد التحدث مع أحد أفراد العائلة"),
-    FOOD("وجبة طعام", "🍲", "أشعر بالجوع وأريد وجبة طعام"),
-    COMFORT("أشعر بالبرد / الحر", "🌡️", "أشعر بتغير في درجات الحرارة وأحتاج لتعديلها")
+enum class QuickRequestType(
+    @StringRes val titleRes: Int,
+    val iconEmoji: String,
+    @StringRes val spokenPhraseRes: Int
+) {
+    WATER(R.string.req_water, "💧", R.string.req_water_phrase),
+    BATHROOM(R.string.req_bathroom, "🚻", R.string.req_bathroom_phrase),
+    SOS(R.string.req_sos, "🚨", R.string.req_sos_phrase),
+    SIT_UP(R.string.req_sit_up, "🪑", R.string.req_sit_up_phrase),
+    LIE_DOWN(R.string.req_lie_down, "🛏️", R.string.req_lie_down_phrase),
+    TV(R.string.req_tv, "📺", R.string.req_tv_phrase),
+    MEDICINE(R.string.req_medicine, "💊", R.string.req_medicine_phrase),
+    FAMILY(R.string.req_family, "📞", R.string.req_family_phrase),
+    FOOD(R.string.req_food, "🍲", R.string.req_food_phrase),
+    COMFORT(R.string.req_comfort, "🌡️", R.string.req_comfort_phrase);
+
+    /** Title in the app language (also what is written to Firestore for the caregiver). */
+    val title: String get() = str(titleRes)
+    val spokenPhrase: String get() = str(spokenPhraseRes)
 }
+
+/**
+ * Movement status codes stored in Firestore. Older app versions stored Arabic text,
+ * so [label] shows unknown values as they are.
+ */
+object MovementStatus {
+    const val STILL = "STILL"
+    const val LIGHT = "LIGHT"
+    const val ACTIVE = "ACTIVE"
+    const val SUDDEN = "SUDDEN"
+    const val FALL = "FALL"
+
+    fun label(code: String?): String = when (code) {
+        null, "", STILL -> str(R.string.move_still)
+        LIGHT -> str(R.string.move_light)
+        ACTIVE -> str(R.string.move_active)
+        SUDDEN -> str(R.string.move_sudden)
+        FALL -> str(R.string.move_fall)
+        else -> code
+    }
+}
+
 
 /**
  * Reminder card sent by Caregiver to Target phone (e.g. Water, Walk, Medicine, Blood Pressure).
@@ -136,7 +171,7 @@ data class CareDevice(
     val pairingCodeExpiresAt: Long = 0L,
     val isMonitoringActive: Boolean = true,
     val currentDb: Int = 30,
-    val movementStatus: String = "هادئ",
+    val movementStatus: String = MovementStatus.STILL,
     val isFallDetected: Boolean = false,
     val isCrying: Boolean = false,
     val soundThresholdDb: Int = 65,
@@ -184,7 +219,7 @@ data class CareDevice(
     }
 
     val effectiveDisplayName: String
-        get() = patientDisplayName.ifBlank { name.ifBlank { if (mode == CareMode.CHILD) "الطفل" else "المريض" } }
+        get() = patientDisplayName.ifBlank { name.ifBlank { if (mode == CareMode.CHILD) str(R.string.the_child) else str(R.string.the_patient) } }
 
     fun toMap(): Map<String, Any?> = mapOf(
         "deviceId" to deviceId,
@@ -242,7 +277,7 @@ data class CareDevice(
                 pairingCodeExpiresAt = (map["pairingCodeExpiresAt"] as? Number)?.toLong() ?: 0L,
                 isMonitoringActive = map["isMonitoringActive"] as? Boolean ?: true,
                 currentDb = (map["currentDb"] as? Number)?.toInt() ?: 30,
-                movementStatus = map["movementStatus"] as? String ?: "هادئ",
+                movementStatus = map["movementStatus"] as? String ?: MovementStatus.STILL,
                 isFallDetected = map["isFallDetected"] as? Boolean ?: false,
                 isCrying = map["isCrying"] as? Boolean ?: false,
                 soundThresholdDb = (map["soundThresholdDb"] as? Number)?.toInt() ?: 65,

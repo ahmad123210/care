@@ -66,6 +66,8 @@ import com.example.data.model.CareDevice
 import com.example.data.model.CareMessage
 import com.example.data.model.QuickRequestType
 import com.example.ui.components.FloatingVoicePlayerView
+import androidx.compose.ui.res.stringResource
+import com.example.R
 
 /**
  * Child / Baby interaction and calming screen.
@@ -95,12 +97,12 @@ fun ChildInteractionScreen(
     var isIntercomActive by remember { mutableStateOf(false) }
 
     val childCards = listOf(
-        Triple("أريد ماما / بابا", "❤️", QuickRequestType.SOS),
-        Triple("حليب / طعام", "🍼", QuickRequestType.FOOD),
-        Triple("ماء للشرب", "💧", QuickRequestType.WATER),
-        Triple("أريد الحمام", "🚻", QuickRequestType.BATHROOM),
-        Triple("أريد لعبة", "🧸", QuickRequestType.TV),
-        Triple("أشعر بالنعاس", "😴", QuickRequestType.LIE_DOWN)
+        Triple(stringResource(R.string.child_want_parent), "❤️", QuickRequestType.SOS),
+        Triple(stringResource(R.string.child_milk_food), "🍼", QuickRequestType.FOOD),
+        Triple(stringResource(R.string.child_water), "💧", QuickRequestType.WATER),
+        Triple(stringResource(R.string.child_bathroom), "🚻", QuickRequestType.BATHROOM),
+        Triple(stringResource(R.string.child_toy), "🧸", QuickRequestType.TV),
+        Triple(stringResource(R.string.child_sleepy), "😴", QuickRequestType.LIE_DOWN)
     )
 
     val currentDb = device?.currentDb ?: 32
@@ -140,13 +142,13 @@ fun ChildInteractionScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = device?.effectiveDisplayName ?: "غرفة الطفل",
+                                text = device?.effectiveDisplayName ?: stringResource(R.string.child_room),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF0F172A)
                             )
                             Text(
-                                text = if (isCrying) "رصد صوت بكاء!" else "المكان هادئ",
+                                text = if (isCrying) stringResource(R.string.crying_detected) else stringResource(R.string.room_quiet),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (isCrying) Color(0xFFEF4444) else Color(0xFF10B981)
                             )
@@ -165,7 +167,7 @@ fun ChildInteractionScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.LightMode,
-                                contentDescription = "إضاءة ليلية",
+                                contentDescription = stringResource(R.string.night_light),
                                 tint = if (isNightLightOn) Color(0xFF854D0E) else Color(0xFF64748B)
                             )
                         }
@@ -175,7 +177,7 @@ fun ChildInteractionScreen(
                         IconButton(onClick = onOpenSettings) {
                             Icon(
                                 imageVector = Icons.Default.Settings,
-                                contentDescription = "الإعدادات",
+                                contentDescription = stringResource(R.string.settings),
                                 tint = Color(0xFF64748B)
                             )
                         }
@@ -212,7 +214,7 @@ fun ChildInteractionScreen(
                             .padding(bottom = 12.dp)
                     ) {
                         Text(
-                            text = "تم إرسال ($title) لماما وبابا!",
+                            text = stringResource(R.string.child_sent_to_parents, title),
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
@@ -224,7 +226,7 @@ fun ChildInteractionScreen(
             }
 
             Text(
-                text = "ماذا تريد أن تقول لماما وبابا؟",
+                text = stringResource(R.string.child_what_to_say),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF0F172A),
@@ -292,7 +294,7 @@ fun ChildInteractionScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (isIntercomActive) "إنهاء التحدث المباشر" else "تحدث مباشر لماما وبابا (Walkie-Talkie)",
+                    text = if (isIntercomActive) stringResource(R.string.end_live_talk) else stringResource(R.string.child_live_talk),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -320,7 +322,7 @@ fun ChildInteractionScreen(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = if (isRecordingVoice) "إنهاء وإرسال التسجيل لماما وبابا" else "تسجيل رسالة صوتية لماما وبابا",
+                    text = if (isRecordingVoice) stringResource(R.string.child_stop_send_voice) else stringResource(R.string.child_record_voice),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp

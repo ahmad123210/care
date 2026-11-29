@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import com.example.i18n.str
 
 /**
  * After a reboot: restores medicine alarms and asks the person on the target phone to
@@ -60,8 +61,8 @@ class BootReceiver : BroadcastReceiver() {
         )
         val n = NotificationCompat.Builder(context, NotificationChannels.ALERTS)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("أُعيد تشغيل الهاتف")
-            .setContentText("اضغط لاستئناف المراقبة")
+            .setContentTitle(str(R.string.boot_title))
+            .setContentText(str(R.string.boot_text))
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()

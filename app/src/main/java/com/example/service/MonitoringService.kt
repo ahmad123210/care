@@ -32,6 +32,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import com.example.i18n.str
 
 /**
  * Foreground service that keeps monitoring running on the target phone while the
@@ -123,11 +124,11 @@ class MonitoringService : Service() {
         scope.launch {
             sensors.fallCandidates.collect {
                 showFallCheck()
-                com.example.reminders.SpokenReminder.speak(applicationContext, "هل أنت بخير؟ اضغط على أنا بخير إذا لم تكن بحاجة لمساعدة")
+                com.example.reminders.SpokenReminder.speak(applicationContext, str(R.string.fall_spoken))
                 FallAlertCoordinator.onSuspectedFall(scope) {
                     cancelFallCheck()
                     scope.launch {
-                        deviceRepo.updateTargetFields(deviceId, mapOf("isFallDetected" to true, "movementStatus" to "سقوط مفاجئ!"))
+                        deviceRepo.updateTargetFields(deviceId, mapOf("isFallDetected" to true, "movementStatus" to com.example.data.model.MovementStatus.FALL))
                     }
                 }
             }
@@ -148,7 +149,7 @@ class MonitoringService : Service() {
             var wasFall = false
             sensors.telemetry.collectLatest { raw ->
                 val tel = if (FallAlertCoordinator.isConfirmed) {
-                    raw.copy(isFallDetected = true, movementStatus = "سقوط مفاجئ!")
+                    raw.copy(isFallDetected = true, movementStatus = com.example.data.model.MovementStatus.FALL)
                 } else raw
                 val now = System.currentTimeMillis()
                 val threshold = latestDevice?.soundThresholdDb ?: 65
@@ -172,8 +173,8 @@ class MonitoringService : Service() {
                         CareLogEntry(
                             deviceId = deviceId,
                             eventType = "FALL",
-                            title = "رصد سقوط مفاجئ!",
-                            details = "تم رصد حركة سقوط مفاجئة للجهاز"
+                            title = str(R.string.log_fall),
+                            details = str(R.string.log_fall_details)
                         )
                     )
                 }
@@ -189,13 +190,13 @@ class MonitoringService : Service() {
                         if (tel.isCrying) CareLogEntry(
                             deviceId = deviceId,
                             eventType = "CRY",
-                            title = "رُصد بكاء طفل",
-                            details = "تعرّف عليه المصنّف على الجهاز (ثقة ${(tel.cryScore * 100).toInt()}%)"
+                            title = str(R.string.log_cry),
+                            details = str(R.string.log_cry_details, (tel.cryScore * 100).toInt())
                         ) else CareLogEntry(
                             deviceId = deviceId,
                             eventType = "SOUND",
-                            title = "ارتفاع ملحوظ في مستوى الصوت",
-                            details = "مستوى الضوضاء بلغ ${tel.currentDb} dB"
+                            title = str(R.string.log_loud),
+                            details = str(R.string.log_loud_details, tel.currentDb)
                         )
                     )
                 }
@@ -205,8 +206,8 @@ class MonitoringService : Service() {
                         CareLogEntry(
                             deviceId = deviceId,
                             eventType = "BATTERY",
-                            title = "البطارية منخفضة",
-                            details = "نسبة البطارية ${tel.batteryPct}%"
+                            title = str(R.string.log_low_battery),
+                            details = str(R.string.log_battery_pct, tel.batteryPct)
                         )
                     )
                 }
@@ -225,13 +226,13 @@ class MonitoringService : Service() {
         )
         val n = NotificationCompat.Builder(this, NotificationChannels.ALERTS)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("هل أنت بخير؟")
-            .setContentText("رُصدت حركة تشبه السقوط. سيُنبَّه الرعاة خلال 30 ثانية إن لم ترد.")
+            .setContentTitle(str(R.string.are_you_ok))
+            .setContentText(str(R.string.fall_notif_text))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setFullScreenIntent(openPi, true)
             .setContentIntent(openPi)
-            .addAction(0, "أنا بخير", okPi)
+            .addAction(0, str(R.string.im_ok), okPi)
             .setTimeoutAfter(35_000L)
             .build()
         try {
@@ -261,8 +262,8 @@ class MonitoringService : Service() {
                 CareLogEntry(
                     deviceId = deviceId,
                     eventType = "GEOFENCE",
-                    title = if (outside) "خرج من المنطقة الآمنة" else "عاد إلى المنطقة الآمنة",
-                    details = "المسافة عن المنزل ${dist[0].toInt()} متر"
+                    title = if (outside) str(R.string.log_left_zone) else str(R.string.log_back_zone),
+                    details = str(R.string.log_distance, dist[0].toInt())
                 )
             )
         }
@@ -286,7 +287,7 @@ class MonitoringService : Service() {
 
     private fun buildNotification() = NotificationCompat.Builder(this, NotificationChannels.MONITORING)
         .setSmallIcon(R.mipmap.ic_launcher)
-        .setContentTitle("المراقبة نشطة")
+        .setContentTitle(str(R.string.monitoring_active))
         .setContentText(describeSharing())
         .setStyle(NotificationCompat.BigTextStyle().bigText(describeSharing()))
         .setOngoing(true)
@@ -299,7 +300,7 @@ class MonitoringService : Service() {
             )
         )
         .addAction(
-            0, "إيقاف المراقبة",
+            0, str(R.string.stop_monitoring),
             PendingIntent.getService(
                 this, 1, Intent(this, MonitoringService::class.java).setAction(ACTION_STOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -308,12 +309,12 @@ class MonitoringService : Service() {
         .build()
 
     private fun describeSharing(): String {
-        val parts = mutableListOf("الحركة والسقوط", "البطارية")
-        if (granted(Manifest.permission.RECORD_AUDIO)) parts.add(0, "مستوى الصوت (دون تسجيل)")
+        val parts = mutableListOf(str(R.string.share_motion), str(R.string.share_battery))
+        if (granted(Manifest.permission.RECORD_AUDIO)) parts.add(0, str(R.string.share_sound))
         if (granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)) {
-            parts.add("الموقع")
+            parts.add(str(R.string.share_location_part))
         }
-        return "يُشارك مع الرعاة الموافَق عليهم: " + parts.joinToString("، ")
+        return str(R.string.sharing_with, parts.joinToString(if (com.example.i18n.AppLocale.isArabic) "، " else ", "))
     }
 
     private fun acquireWakeLock() {
@@ -337,8 +338,8 @@ class MonitoringService : Service() {
                     CareLogEntry(
                         deviceId = deviceId,
                         eventType = "MONITORING",
-                        title = "أوقف صاحب الهاتف المراقبة",
-                        details = "من الإشعار"
+                        title = str(R.string.log_owner_stopped),
+                        details = str(R.string.from_notification)
                     )
                 )
             }

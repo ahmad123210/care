@@ -36,6 +36,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.PairRequest
+import androidx.compose.ui.res.stringResource
+import com.example.R
 
 /**
  * Shown on the target (child / patient) phone before any monitoring starts.
@@ -63,18 +65,18 @@ fun MonitoringConsentScreen(
         )
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "قبل البدء: ما الذي سيُشارك من هذا الهاتف؟",
+            text = stringResource(R.string.consent_title),
             fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(16.dp))
         val items = listOf(
-            "🎙️ مستوى الصوت المحيط (رقم بالديسيبل فقط، دون تسجيل الصوت)",
-            "📳 الحركة وكشف السقوط من حساس الحركة",
-            "🔋 نسبة البطارية وحالة الشحن",
-            "📍 الموقع التقريبي للهاتف (إذا سمحت بإذن الموقع)",
-            "💬 الرسائل والطلبات الصوتية التي ترسلها أنت بنفسك"
+            stringResource(R.string.consent_item_sound),
+            stringResource(R.string.consent_item_motion),
+            stringResource(R.string.consent_item_battery),
+            stringResource(R.string.consent_item_location),
+            stringResource(R.string.consent_item_messages)
         )
         items.forEach {
             Text(
@@ -87,19 +89,18 @@ fun MonitoringConsentScreen(
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "تُرسل هذه البيانات فقط إلى الرعاة الذين توافق أنت على اقترانهم من هذا الهاتف. " +
-                "سيظهر إشعار دائم ومؤشر واضح طوال فترة المراقبة، ويمكنك إيقافها في أي وقت.",
+            text = stringResource(R.string.consent_footer),
             fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(24.dp))
         Button(onClick = onAccept, modifier = Modifier.fillMaxWidth()) {
-            Text("أوافق، ابدأ المراقبة")
+            Text(stringResource(R.string.consent_accept))
         }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = onDecline, modifier = Modifier.fillMaxWidth()) {
-            Text("لا أوافق")
+            Text(stringResource(R.string.consent_decline))
         }
     }
 }
@@ -113,15 +114,14 @@ fun PairRequestDialog(
 ) {
     AlertDialog(
         onDismissRequest = {},
-        title = { Text("طلب اقتران جديد") },
+        title = { Text(stringResource(R.string.pair_request_title)) },
         text = {
             Text(
-                "${request.email.ifBlank { "راعٍ" }} يريد متابعة هذا الهاتف. " +
-                    "إذا وافقت سيرى مستوى الصوت والحركة والبطارية والموقع والرسائل. هل توافق؟"
+                stringResource(R.string.pair_request_body, request.email.ifBlank { stringResource(R.string.a_caregiver_short) })
             )
         },
-        confirmButton = { Button(onClick = onApprove) { Text("موافق") } },
-        dismissButton = { TextButton(onClick = onReject) { Text("رفض") } }
+        confirmButton = { Button(onClick = onApprove) { Text(stringResource(R.string.approve)) } },
+        dismissButton = { TextButton(onClick = onReject) { Text(stringResource(R.string.reject)) } }
     )
 }
 
@@ -130,7 +130,7 @@ fun InfoMessageDialog(message: String, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         text = { Text(message) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("حسناً") } }
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) } }
     )
 }
 
@@ -156,7 +156,7 @@ fun MonitoringActiveBadge(modifier: Modifier = Modifier) {
                         .clip(CircleShape)
                         .background(Color.White)
                 )
-                Text("المراقبة نشطة", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.monitoring_active), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

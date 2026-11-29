@@ -6,8 +6,13 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 
 class CareApplication : Application() {
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(com.example.i18n.AppLocale.wrap(base))
+    }
+
     override fun onCreate() {
         super.onCreate()
+        com.example.i18n.AppLocale.init(this)
         com.example.notifications.NotificationChannels.createAll(this)
         initFirebaseSafely()
         try {
